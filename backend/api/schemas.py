@@ -452,6 +452,23 @@ class InstalledContextSchema(BaseModel):
     provenance_url: str | None = None
 
 
+class IndexBreakdownSchema(BaseModel):
+    doc_type: str
+    source: str
+    chunks: int
+
+
+class IndexStatusSchema(BaseModel):
+    state: str
+    indexed: int
+    total: int
+    size: int
+    index_version: int | None = None
+    indexed_at: str | None = None
+    error: str | None = None
+    breakdown: list[IndexBreakdownSchema] = Field(default_factory=list)
+
+
 class SettingsRequest(BaseModel):
     """The model settings a client is using, pushed so the server can honour them.
 

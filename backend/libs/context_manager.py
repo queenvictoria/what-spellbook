@@ -40,19 +40,31 @@ def download_archive(url: str) -> bytes:
 
 def delete(source: str, context_dir: Path) -> None:
     """Delete one installed context source under ``context_dir``."""
-    names = {"srd": "srd", "ionas-politis": "DnD-Character-Sheet-Helper", "classes": "classes"}
-    name = names.get(source)
-    if name is None:
-        raise ContextManagerError("Unknown context source.")
-    target = Path(context_dir) / name
-    if not target.exists():
+    names = {
+        "srd": ("srd",),
+        "ionas-politis": ("DnD-Character-Sheet-Helper", "DnD-Vault-Companion-main"),
+        "classes": ("classes",),
+    }
+    candidates = names.get(source)
+    root = Path(context_dir)
+    if candidates is None:
+        if not source or source in {".", ".."} or "/" in source or "\\" in source:
+            raise ContextManagerError("Unknown context source.")
+        candidates = (source,)
+    target = next((root / name for name in candidates if (root / name).exists()), None)
+    if target is None:
         raise ContextManagerError("That context is not installed.")
     if target.is_symlink() or target.is_file():
         target.unlink()
     else:
         shutil.rmtree(target)
-    if source == "ionas-politis":
-        provenance = Path(context_dir) / "DnD-Character-Sheet-Helper.PROVENANCE.md"
+    provenance_names = (
+        ("DnD-Character-Sheet-Helper.PROVENANCE.md", "DnD-Vault-Companion-main.PROVENANCE.md")
+        if source == "ionas-politis"
+        else (f"{target.name}.PROVENANCE.md",)
+    )
+    for name in provenance_names:
+        provenance = root / name
         if provenance.is_file() or provenance.is_symlink():
             provenance.unlink()
 

@@ -47,7 +47,9 @@ load_dotenv(ENV_FILE)
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 
 # --- DATA ---
-DOCS_DIR = "./data/reddit-spence_post/Spells"
+# User-installed context sources live below this directory. The shipped SRD is one source;
+# additional spell/rules corpora are discovered from installed subdirectories.
+DOCS_DIR = "context"
 DB_DIR = "./data/chroma_db"
 
 # Bump when the shape or meaning of the stored metadata changes, so a stale index is
@@ -79,7 +81,7 @@ INDEX_VERSION = 5
 # The optional second rulebook - the DnD Character Sheet Helper JSON, read in place and
 # skipped when absent. Point ``IONAS_DIR`` at a checkout elsewhere to override. See
 # ``backend/libs/ionas.py`` for why it is optional and what it is worth.
-IONAS_DIR = "context/DnD-Character-Sheet-Helper/rulebook"
+IONAS_DIR = "context/DnD-Vault-Companion-main/rulebook"
 
 # How many candidate spells to hand the model, and how many get full text. k is per
 # filtered query lane; dedupe collapses the many chunks each spell is split into.

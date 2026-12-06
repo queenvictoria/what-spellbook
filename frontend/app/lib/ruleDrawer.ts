@@ -94,7 +94,7 @@ export function useAnchorScroll(
  *
  * Every place this app prints provenance prints a path, and only some of them are documents:
  * a spell's footer may be `context/srd/spells.md` (the 2024 SRD), `context/classes/warlock/
- * base.md` (our own class summary) or `data/reddit-spence_post/...` (the retrieval corpus).
+ * base.md` (our own class summary) or a user-installed external spell corpus.
  * The corpus is not a rulebook page and has no headings to browse, so it stays plain text -
  * which is what keeps "a path is clickable" from quietly becoming "every path is clickable"
  * and then failing on the ones that are not.

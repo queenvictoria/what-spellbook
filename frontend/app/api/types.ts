@@ -504,6 +504,23 @@ export interface InstalledContext {
   provenance_url: string | null
 }
 
+export interface IndexBreakdown {
+  doc_type: string
+  source: string
+  chunks: number
+}
+
+export interface IndexStatus {
+  state: 'unknown' | 'running' | 'complete' | 'error'
+  indexed: number
+  total: number
+  size: number
+  index_version: number | null
+  indexed_at: string | null
+  error: string | null
+  breakdown: IndexBreakdown[]
+}
+
 export interface SettingsPatch {
   reasoning_provider?: string
   reasoning_model?: string

@@ -10,6 +10,7 @@ import type {
   ContextAction,
   ContextInstall,
   InstalledContext,
+  IndexStatus,
   ContextProvenance,
   ClassContext,
   ClassContextFile,
@@ -439,6 +440,8 @@ export const api = {
     request<ContextAction>(`/api/context/${encodeURIComponent(source)}`, { method: 'DELETE' }),
   updateSrd: () =>
     request<ContextAction>('/api/context/srd/update', { method: 'POST' }),
+  indexStatus: () => request<IndexStatus>('/api/context/index'),
+  startIndex: () => request<IndexStatus>('/api/context/index', { method: 'POST' }),
 
   rate: (
     id: string,

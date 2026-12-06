@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react"
-import type { ClassContextFile, LicenceSource } from "@/api/types"
+import type { ClassContextFile, IndexStatus, LicenceSource } from "@/api/types"
 import { api } from "@/api/client"
 import { apiBase } from "@/lib/browserSettings"
 import { ErrorNotice } from "@/components/ErrorNotice"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 
@@ -20,11 +21,41 @@ export function InstalledContexts({
   const [message, setMessage] = useState<string | null>(null)
   const [currentFiles, setCurrentFiles] = useState(files)
   const [currentLicences, setCurrentLicences] = useState(licences)
+  const [currentInstalledSources, setCurrentInstalledSources] = useState(installedSources)
+  const [indexStatus, setIndexStatus] = useState<IndexStatus | null>(null)
+  const [indexError, setIndexError] = useState<unknown>(null)
 
   useEffect(() => {
     setCurrentFiles(files)
     setCurrentLicences(licences)
   }, [files, licences])
+
+  useEffect(() => {
+    setCurrentInstalledSources(installedSources)
+  }, [installedSources])
+
+  useEffect(() => {
+    let active = true
+    const refresh = () => api.indexStatus().then((status) => active && setIndexStatus(status)).catch(setIndexError)
+    refresh()
+    const timer = window.setInterval(refresh, 1000)
+    return () => { active = false; window.clearInterval(timer) }
+  }, [])
+
+  async function index() {
+    if (indexStatus?.state === "complete" && !window.confirm("Reindexing replaces the entire shared index with the currently installed contexts. Existing indexed data will be dropped. The current index remains available until the replacement is ready. Continue?")) return
+    setIndexError(null)
+    try { setIndexStatus(await api.startIndex()) } catch (reason) { setIndexError(reason) }
+  }
+
+  function chunksFor(source: { key: string }) {
+    if (!indexStatus) return null
+    const matches = indexStatus.breakdown.filter((item) =>
+      source.key === "srd" ? item.doc_type === "srd" : item.doc_type === "ionas-politis" && source.key === "ionas-politis",
+    )
+    const chunks = matches.reduce((total, item) => total + item.chunks, 0)
+    return chunks > 0 ? chunks : null
+  }
 
   const installed = currentLicences.filter((source) => source.present)
   const srd = currentLicences.find((source) => source.key === "srd")
@@ -34,11 +65,16 @@ export function InstalledContexts({
     setBusy(source)
     setError(null)
     try {
-      await api.deleteContext(source)
-      setCurrentLicences((sources) => sources.map((item) => (
-        item.key === source ? { ...item, present: false, provenance_url: null } : item
-      )))
-      setCurrentFiles((contextFiles) => contextFiles.filter((file) => !file.path.startsWith(`context/${source}/`)))
+      const deleteKey = source === "DnD-Vault-Companion-main" ? "ionas-politis" : source
+      await api.deleteContext(deleteKey)
+      const [files, sources, installed] = await Promise.all([
+        api.classContextFiles(),
+        api.licensing(),
+        api.installedContexts(),
+      ])
+      setCurrentFiles(files)
+      setCurrentLicences(sources)
+      setCurrentInstalledSources(installed)
       setMessage(`${name} deleted.`)
     } catch (reason) { setError(reason) } finally { setBusy(null) }
   }
@@ -61,11 +97,38 @@ export function InstalledContexts({
       </CardHeader>
       <CardContent className="space-y-4 text-sm">
         {error != null && <ErrorNotice error={error} compact />}
+        {indexError != null && <ErrorNotice error={indexError} compact />}
         {message && <p className="text-sm text-verdant-400">{message}</p>}
+        {indexStatus && (
+          <div className="rounded-md border border-void-800 p-3">
+            {indexStatus.state === "complete" && <p className="mb-3 text-xs text-radiant-200">Reindexing replaces the entire shared index with the currently installed contexts. Existing indexed data will be dropped. The current index remains available until the replacement is ready.</p>}
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="font-medium text-parchment/90">Search index</p>
+                <p className="text-xs text-parchment/60">
+                  {indexStatus.state === "running" ? `Indexing ${indexStatus.indexed} of ${indexStatus.total} documents…` : indexStatus.indexed_at ? `Indexed ${new Date(indexStatus.indexed_at).toLocaleString()}` : "Not indexed yet"}
+                  {indexStatus.size ? ` · ${(indexStatus.size / 1024 / 1024).toFixed(1)} MB` : ""}
+                </p>
+              </div>
+              <Button size="sm" variant="outline" onClick={index} disabled={indexStatus.state === "running"}>
+                {indexStatus.state === "running" ? "Indexing…" : indexStatus.state === "complete" ? "Reindex" : "Index"}
+              </Button>
+            </div>
+            {indexStatus.state === "running" && indexStatus.total > 0 && (
+              <div className="mt-3 h-2 overflow-hidden rounded-full bg-void-800" role="progressbar" aria-valuemin={0} aria-valuemax={indexStatus.total} aria-valuenow={indexStatus.indexed}>
+                <div className="h-full bg-arcane-400 transition-[width]" style={{ width: `${Math.round(indexStatus.indexed / indexStatus.total * 100)}%` }} />
+              </div>
+            )}
+            {indexStatus.state === "error" && <p className="mt-2 text-xs text-red-300">{indexStatus.error}</p>}
+          </div>
+        )}
         {installed.map((source) => (
           <div key={source.key} className="flex items-start justify-between gap-3 rounded-md border border-void-800 p-3">
             <div>
-              <p className="font-medium text-parchment/90">{source.name}</p>
+              <div className="flex items-center gap-2">
+                <p className="font-medium text-parchment/90">{source.name}</p>
+                {chunksFor(source) !== null && <Badge tone="muted">{chunksFor(source)!.toLocaleString()} chunks indexed</Badge>}
+              </div>
               <p className="text-xs text-parchment/60">{source.note}</p>
               <div className="mt-2 flex gap-3 text-xs">
                 {source.provenance_url && <a className="text-arcane-300 underline" href={`${apiBase()}${source.provenance_url}`} target="_blank" rel="noreferrer">
@@ -109,7 +172,7 @@ export function InstalledContexts({
             </Button>
           </div>
         )}
-        {installedSources.filter((source) => !currentLicences.some((licence) => licence.key === source.key && licence.present)).map((source) => (
+        {currentInstalledSources.filter((source) => !currentLicences.some((licence) => licence.key === source.key && licence.present)).map((source) => (
           <div key={source.key} className="flex items-start justify-between gap-3 rounded-md border border-void-800 p-3">
             <div>
               <p className="font-medium text-parchment/90">{source.name}</p>

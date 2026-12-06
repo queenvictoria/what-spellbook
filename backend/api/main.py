@@ -37,6 +37,8 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import threading
+from datetime import datetime, timezone
 from pathlib import Path
 
 import anyio
@@ -227,6 +229,9 @@ def create_app(
         # a liability nobody asked for. The browser is the durable store and re-pushes on load,
         # so a restart is recovered from rather than lost.
         "overrides": {},
+        "index_status": {"state": "unknown", "indexed": 0, "total": 0, "size": 0,
+                          "index_version": None, "indexed_at": None, "error": None},
+        "index_lock": threading.Lock(),
     }
 
     def get_db():
@@ -538,6 +543,59 @@ def create_app(
 
     # --- context installation ---
 
+    def index_status():
+        status = dict(state["index_status"])
+        db_path = config.resolve(config.DB_DIR)
+        if db_path.exists():
+            status["size"] = sum(path.stat().st_size for path in db_path.rglob("*") if path.is_file())
+        breakdown = []
+        try:
+            if (db_path / "chroma.sqlite3").exists():
+                db = indexing.Chroma(persist_directory=str(db_path), embedding_function=indexing.get_embeddings())
+                rows = db.get(include=["metadatas"])["metadatas"] or []
+                counts = {}
+                for metadata in rows:
+                    doc_type = str(metadata.get("doc_type") or "unknown")
+                    source = str(metadata.get("source") or "unknown")
+                    if doc_type == "ionas-politis":
+                        source = "ionas-politis"
+                    elif doc_type in {"spell", "item"}:
+                        source = "spell corpus"
+                    key = (doc_type, source)
+                    counts[key] = counts.get(key, 0) + 1
+                breakdown = [schemas.IndexBreakdownSchema(doc_type=doc_type, source=source, chunks=count)
+                             for (doc_type, source), count in sorted(counts.items())]
+        except Exception:
+            logging.debug("Could not read index breakdown.", exc_info=True)
+        status["breakdown"] = breakdown
+        return schemas.IndexStatusSchema(**status)
+
+    @app.get("/api/context/index", response_model=schemas.IndexStatusSchema, tags=["settings"])
+    def get_index_status():
+        return index_status()
+
+    @app.post("/api/context/index", response_model=schemas.IndexStatusSchema, tags=["settings"])
+    def start_index():
+        if state["index_status"]["state"] == "running":
+            return index_status()
+        state["index_status"] = {"state": "running", "indexed": 0, "total": 0, "size": 0,
+                                  "index_version": None, "indexed_at": None, "error": None}
+
+        def run():
+            try:
+                def progress(indexed, total):
+                    state["index_status"].update(indexed=indexed, total=total)
+                indexing.build_index(config.DOCS_DIR_PATH, config.DB_DIR, srd_path=config.CONTEXT_DIR_PATH / "srd",
+                                     ionas_path=config.IONAS_DIR_PATH, progress=progress)
+                state["index_status"].update(state="complete", indexed_at=datetime.now(timezone.utc).isoformat(),
+                                              index_version=config.INDEX_VERSION)
+            except Exception as error:
+                state["index_status"].update(state="error", error=str(error))
+
+        threading.Thread(target=run, daemon=True).start()
+        return index_status()
+
+
     @app.post(
         "/api/context/install",
         response_model=schemas.ContextInstallSchema,
@@ -547,8 +605,8 @@ def create_app(
         archive: UploadFile = File(...), provenance: UploadFile = File(...)
     ):
         """Install a local ZIP package and its required PROVENANCE.md sibling."""
-        if provenance.filename != "PROVENANCE.md":
-            raise _error(400, "The provenance upload must be named PROVENANCE.md.")
+        if not provenance.filename or not provenance.filename.lower().endswith(".md"):
+            raise _error(400, "The provenance upload must be a Markdown file.")
         try:
             installed = context_install.install(
                 await archive.read(), await provenance.read(), config.CONTEXT_DIR_PATH
@@ -611,10 +669,12 @@ def create_app(
         for path in sorted(root.iterdir()):
             if not path.is_dir() or path.name.startswith("."):
                 continue
+            source_key = "ionas-politis" if path.name in {"DnD-Character-Sheet-Helper", "DnD-Vault-Companion-main"} else path.name
+            display_name = "Vault Companion" if source_key == "ionas-politis" else path.name
             provenance = (path / "PROVENANCE.md") if path.name == "srd" else root / f"{path.name}.PROVENANCE.md"
             result.append(schemas.InstalledContextSchema(
-                name=path.name, key=path.name,
-                provenance_url=f"/api/context/provenance/{path.name}" if provenance.is_file() else None,
+                name=display_name, key=source_key,
+                provenance_url=f"/api/context/provenance/{source_key}" if provenance.is_file() else None,
             ))
         return result
 
@@ -628,6 +688,11 @@ def create_app(
             context_manager.delete(source, config.CONTEXT_DIR_PATH)
         except context_manager.ContextManagerError as error:
             raise _error(404, str(error)) from error
+        if source == "ionas-politis":
+            try:
+                indexing.remove_source_rows(source)
+            except Exception:
+                logging.warning("Could not remove deleted context rows from the index.", exc_info=True)
         return schemas.ContextActionSchema(source=source, status="deleted")
 
     @app.post(
@@ -1434,9 +1499,13 @@ def create_app(
             # Installed archives use their top-level directory name for the adjacent
             # provenance filename. Keep the URL to one filename component so it cannot
             # escape the context directory.
-            if not source or source in {".", ".."} or "/" in source or "\\" in source:
-                raise _error(404, "No provenance file is available for this context.")
-            path = config.CONTEXT_DIR_PATH / f"{source}.PROVENANCE.md"
+            if source == "ionas-politis":
+                candidates = ("DnD-Vault-Companion-main.PROVENANCE.md", "DnD-Character-Sheet-Helper.PROVENANCE.md")
+                path = next((config.CONTEXT_DIR_PATH / name for name in candidates if (config.CONTEXT_DIR_PATH / name).is_file()), config.CONTEXT_DIR_PATH / candidates[0])
+            else:
+                if not source or source in {".", ".."} or "/" in source or "\\" in source:
+                    raise _error(404, "No provenance file is available for this context.")
+                path = config.CONTEXT_DIR_PATH / f"{source}.PROVENANCE.md"
         if not path.is_file():
             raise _error(404, "No provenance file is available for this context.")
         return path.read_text(encoding="utf-8")

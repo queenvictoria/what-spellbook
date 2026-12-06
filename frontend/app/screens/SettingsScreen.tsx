@@ -14,7 +14,13 @@ import {
 } from "lucide-react"
 
 import { api } from "@/api/client"
-import type { ClassContextFile, InstalledContext, LicenceSource, Settings, SettingField } from "@/api/types"
+import type {
+  ClassContextFile,
+  InstalledContext,
+  LicenceSource,
+  Settings,
+  SettingField,
+} from "@/api/types"
 import { ErrorNotice } from "@/components/ErrorNotice"
 import { ProvenancePopover } from "@/components/ProvenancePopover"
 import { Badge } from "@/components/ui/badge"
@@ -74,8 +80,12 @@ export function SettingsScreen() {
   const [installingContext, setInstallingContext] = useState(false)
   const [contextMessage, setContextMessage] = useState<string | null>(null)
   const [contextError, setContextError] = useState<unknown>(null)
-  const [installedContexts, setInstalledContexts] = useState<ClassContextFile[]>([])
-  const [installedSources, setInstalledSources] = useState<InstalledContext[]>([])
+  const [installedContexts, setInstalledContexts] = useState<
+    ClassContextFile[]
+  >([])
+  const [installedSources, setInstalledSources] = useState<InstalledContext[]>(
+    [],
+  )
   const [licences, setLicences] = useState<LicenceSource[]>([])
 
   /**
@@ -103,9 +113,7 @@ export function SettingsScreen() {
       .then(async (definitions) => {
         const stored = readModelSettings()
         const hasStored = Object.keys(stored).length > 0
-        const applied = hasStored
-          ? await api.saveSettings(stored)
-          : definitions
+        const applied = hasStored ? await api.saveSettings(stored) : definitions
         setSettings(applied)
         setDrafts(seed(definitions, stored))
         setTouched({})
@@ -117,7 +125,11 @@ export function SettingsScreen() {
 
   useEffect(() => {
     if (section !== "context") return
-    Promise.all([api.classContextFiles(), api.licensing(), api.installedContexts()])
+    Promise.all([
+      api.classContextFiles(),
+      api.licensing(),
+      api.installedContexts(),
+    ])
       .then(([files, sources, installed]) => {
         setInstalledContexts(files)
         setInstalledSources(installed)
@@ -228,187 +240,239 @@ export function SettingsScreen() {
   const dirty = settings.fields.some((field) => touched[field.key])
   const pinned = new Set(settings.pinned)
   const groups = groupFields(settings.fields)
-  const modelGroups = groups.filter(([title]) => ["Models", "API keys", "Fallback"].includes(title))
+  const modelGroups = groups.filter(([title]) =>
+    ["Models", "API keys", "Fallback"].includes(title),
+  )
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
-      <nav className="flex gap-2 border-b border-void-800 pb-2" aria-label="Settings sections">
+      <nav
+        className="flex gap-2 border-b border-void-800 pb-2"
+        aria-label="Settings sections"
+      >
         {(["models", "context", "api"] as const).map((name) => (
           <NavLink
             key={name}
             to={`/settings/${name}`}
-            className={({ isActive }) => cn(
-              "rounded-md px-3 py-1.5 text-sm capitalize",
-              isActive ? "bg-void-800 text-parchment" : "text-parchment/60 hover:text-parchment",
-            )}
+            className={({ isActive }) =>
+              cn(
+                "rounded-md px-3 py-1.5 text-sm capitalize",
+                isActive
+                  ? "bg-void-800 text-parchment"
+                  : "text-parchment/60 hover:text-parchment",
+              )
+            }
           >
             {name}
           </NavLink>
         ))}
       </nav>
-      {section === "models" && modelGroups.map(([title, fields], index) => (
-        <Card key={title}>
-          <CardHeader>
-            <CardTitle>{title}</CardTitle>
-            <CardDescription>{GROUP_HELP[title] ?? ""}</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-5">
-            {index === 0 && settings.any_pinned && (
-              <p className="rounded-md border border-radiant-500/40 bg-radiant-500/5 p-3 text-xs text-radiant-200">
-                This server was started with some of these already set in its
-                environment, and those win — a launched variable outranks a
-                browser, so an edit to a pinned field will be accepted and have no
-                effect. They are marked below.
-              </p>
-            )}
+      {section === "models" &&
+        modelGroups.map(([title, fields], index) => (
+          <Card key={title}>
+            <CardHeader>
+              <CardTitle>{title}</CardTitle>
+              <CardDescription>{GROUP_HELP[title] ?? ""}</CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-5">
+              {index === 0 && settings.any_pinned && (
+                <p className="rounded-md border border-radiant-500/40 bg-radiant-500/5 p-3 text-xs text-radiant-200">
+                  This server was started with some of these already set in its
+                  environment, and those win — a launched variable outranks a
+                  browser, so an edit to a pinned field will be accepted and
+                  have no effect. They are marked below.
+                </p>
+              )}
 
-            {fields.map((field) => (
-              <Field
-                key={field.key}
-                field={field}
-                value={drafts[field.key] ?? ""}
-                touched={touched[field.key] === true}
-                pinned={pinned.has(field.key)}
-                onChange={(value) => edit(field, value)}
-                onClear={() => edit(field, "")}
-              />
-            ))}
+              {fields.map((field) => (
+                <Field
+                  key={field.key}
+                  field={field}
+                  value={drafts[field.key] ?? ""}
+                  touched={touched[field.key] === true}
+                  pinned={pinned.has(field.key)}
+                  onChange={(value) => edit(field, value)}
+                  onClear={() => edit(field, "")}
+                />
+              ))}
 
-            {index === modelGroups.length - 1 && (
-              <>
-                {saveError != null && <ErrorNotice error={saveError} compact />}
-
-                <div className="flex flex-wrap items-center gap-3 pt-1">
-                  <Button onClick={save} disabled={saving || !dirty}>
-                    <Save className="h-4 w-4" />
-                    {saving ? "Saving…" : "Save"}
-                  </Button>
-                  <Button variant="outline" onClick={reset} disabled={saving}>
-                    <RotateCcw className="h-4 w-4" />
-                    Use the server's defaults
-                  </Button>
-                  {saved && !dirty && (
-                    <span className="flex items-center gap-1 text-xs text-verdant-400">
-                      <Check className="h-3.5 w-3.5" />
-                      Saved. The next request uses it.
-                    </span>
+              {index === modelGroups.length - 1 && (
+                <>
+                  {saveError != null && (
+                    <ErrorNotice error={saveError} compact />
                   )}
-                  {dirty && (
-                    <span className="text-xs text-parchment/50">
-                      Unsaved changes
-                    </span>
-                  )}
-                </div>
-              </>
-            )}
-          </CardContent>
-        </Card>
-      ))}
 
-      {section === "models" && <>
-      {/* What the next run will actually do, resolved by the backend through the same merge the
+                  <div className="flex flex-wrap items-center gap-3 pt-1">
+                    <Button onClick={save} disabled={saving || !dirty}>
+                      <Save className="h-4 w-4" />
+                      {saving ? "Saving…" : "Save"}
+                    </Button>
+                    <Button variant="outline" onClick={reset} disabled={saving}>
+                      <RotateCcw className="h-4 w-4" />
+                      Use the server's defaults
+                    </Button>
+                    {saved && !dirty && (
+                      <span className="flex items-center gap-1 text-xs text-verdant-400">
+                        <Check className="h-3.5 w-3.5" />
+                        Saved. The next request uses it.
+                      </span>
+                    )}
+                    {dirty && (
+                      <span className="text-xs text-parchment/50">
+                        Unsaved changes
+                      </span>
+                    )}
+                  </div>
+                </>
+              )}
+            </CardContent>
+          </Card>
+        ))}
+
+      {section === "models" && (
+        <>
+          {/* What the next run will actually do, resolved by the backend through the same merge the
           service uses. It cannot be derived from the boxes above: a provider chosen without a
           key falls back to Ollama, and a pinned field overrides its box whatever the box says. */}
-      <Card>
-        <CardHeader>
-          <CardTitle>In effect on the server</CardTitle>
-          <CardDescription>
-            What the next recommendation will use, resolved the way the server
-            resolves it.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          {settings.reasoning_notice && (
-            <p className="mb-3 rounded-md border border-red-400/60 bg-red-500/10 p-3 text-sm text-red-200">
-              {settings.reasoning_notice}
-            </p>
-          )}
-          <dl className="divide-y divide-void-800 text-sm">
-            <Row label="Reasoning" notice={settings.reasoning_notice}>
-              <Resolved
-                model={settings.reasoning_model}
-                provider={settings.reasoning_provider}
-              />
-            </Row>
-            <Row label="Fast" notice={settings.fast_notice}>
-              <Resolved
-                model={settings.fast_model}
-                provider={settings.fast_provider}
-              />
-            </Row>
-          </dl>
-        </CardContent>
-      </Card>
-      </>}
+          <Card>
+            <CardHeader>
+              <CardTitle>In effect on the server</CardTitle>
+              <CardDescription>
+                What the next recommendation will use, resolved the way the
+                server resolves it.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              {settings.reasoning_notice && (
+                <p className="mb-3 rounded-md border border-red-400/60 bg-red-500/10 p-3 text-sm text-red-200">
+                  {settings.reasoning_notice}
+                </p>
+              )}
+              <dl className="divide-y divide-void-800 text-sm">
+                <Row label="Reasoning" notice={settings.reasoning_notice}>
+                  <Resolved
+                    model={settings.reasoning_model}
+                    provider={settings.reasoning_provider}
+                  />
+                </Row>
+                <Row label="Fast" notice={settings.fast_notice}>
+                  <Resolved
+                    model={settings.fast_model}
+                    provider={settings.fast_provider}
+                  />
+                </Row>
+              </dl>
+            </CardContent>
+          </Card>
+        </>
+      )}
 
-      {section === "api" && <Card>
-        <CardHeader>
-          <CardTitle>Application</CardTitle>
-          <CardDescription>Runtime version reported by the backend.</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <code className="text-sm text-parchment/90">v{settings.version}</code>
-        </CardContent>
-      </Card>}
+      {section === "api" && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Application</CardTitle>
+            <CardDescription>
+              Runtime version reported by the backend.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <code className="text-sm text-parchment/90">
+              v{settings.version}
+            </code>
+          </CardContent>
+        </Card>
+      )}
 
-      {section === "context" && <>
-        <InstalledContexts files={installedContexts} licences={licences} installedSources={installedSources} />
-        <ContextInstallCard
-        archive={contextArchive}
-        provenance={provenance}
-        provenanceText={provenanceText}
-        contextUrl={contextUrl}
-        previewingProvenance={previewingProvenance}
-        installing={installingContext}
-        message={contextMessage}
-        error={contextError}
-        onArchive={setContextArchive}
-        onProvenance={setProvenance}
-        onProvenanceText={setProvenanceText}
-        onUrl={setContextUrl}
-        onPreview={async () => {
-          setPreviewingProvenance(true)
-          setContextError(null)
-          try { setProvenanceText((await api.previewContextProvenance(contextUrl)).provenance) }
-          catch (e) { setContextError(e) }
-          finally { setPreviewingProvenance(false) }
-        }}
-        onInstall={async () => {
-          if (!contextUrl.trim() && (!contextArchive || !provenance)) return
-          if (contextUrl.trim() && !provenanceText.trim()) return
-          setInstallingContext(true)
-          setContextError(null)
-          setContextMessage(null)
-          try {
-            const result = contextUrl.trim()
-              ? await api.installContextUrl(contextUrl.trim(), provenanceText)
-              : await api.installContext(contextArchive!, provenance!)
-            setContextMessage(`Installed: ${result.installed.join(", ")}`)
-            setContextArchive(null)
-            setProvenance(null)
-            setContextUrl("")
-            setProvenanceText("")
-            const [files, sources] = await Promise.all([
-              api.classContextFiles(),
-              api.licensing(),
-            ])
-            setInstalledContexts(files)
-            setLicences(sources)
-          } catch (e) {
-            setContextError(e)
-          } finally {
-            setInstallingContext(false)
-          }
-        }}
-      />
-      </>}
+      {section === "context" && (
+        <>
+          <InstalledContexts
+            files={installedContexts}
+            licences={licences}
+            installedSources={installedSources}
+          />
+          <ContextInstallCard
+            archive={contextArchive}
+            provenance={provenance}
+            provenanceText={provenanceText}
+            contextUrl={contextUrl}
+            previewingProvenance={previewingProvenance}
+            installing={installingContext}
+            message={contextMessage}
+            error={contextError}
+            onArchive={setContextArchive}
+            onProvenance={setProvenance}
+            onProvenanceText={setProvenanceText}
+            onUrl={setContextUrl}
+            onPreview={async () => {
+              setPreviewingProvenance(true)
+              setContextError(null)
+              try {
+                setProvenanceText(
+                  (await api.previewContextProvenance(contextUrl)).provenance,
+                )
+              } catch (e) {
+                setContextError(e)
+              } finally {
+                setPreviewingProvenance(false)
+              }
+            }}
+            onInstall={async (mode) => {
+              const usingUrl = mode === "url"
+              if (usingUrl && (!contextUrl.trim() || !provenanceText.trim()))
+                return
+              if (!usingUrl && (!contextArchive || !provenance)) return
+              setInstallingContext(true)
+              setContextError(null)
+              setContextMessage(null)
+              try {
+                const result = usingUrl
+                  ? await api.installContextUrl(
+                      contextUrl.trim(),
+                      provenanceText,
+                    )
+                  : await api.installContext(contextArchive!, provenance!)
+                setContextMessage(`Installed: ${result.installed.join(", ")}`)
+                setContextArchive(null)
+                setProvenance(null)
+                setContextUrl("")
+                setProvenanceText("")
+                const [files, sources, installed] = await Promise.all([
+                  api.classContextFiles(),
+                  api.licensing(),
+                  api.installedContexts(),
+                ])
+                setInstalledContexts(files)
+                setLicences(sources)
+                setInstalledSources(installed)
+              } catch (e) {
+                setContextError(e)
+              } finally {
+                setInstallingContext(false)
+              }
+            }}
+          />
+        </>
+      )}
       {section === "api" && <ApiBaseCard />}
     </div>
   )
 }
 
 function ContextInstallCard({
-  archive, provenance, provenanceText, contextUrl, previewingProvenance, installing, message, error, onArchive, onProvenance, onProvenanceText, onUrl, onPreview, onInstall,
+  archive,
+  provenance,
+  provenanceText,
+  contextUrl,
+  previewingProvenance,
+  installing,
+  message,
+  error,
+  onArchive,
+  onProvenance,
+  onProvenanceText,
+  onUrl,
+  onPreview,
+  onInstall,
 }: {
   archive: File | null
   provenance: File | null
@@ -423,9 +487,12 @@ function ContextInstallCard({
   onProvenanceText: (text: string) => void
   onUrl: (url: string) => void
   onPreview: () => void
-  onInstall: () => void
+  onInstall: (mode: "url" | "files") => void
 }) {
-  const [dragTarget, setDragTarget] = useState<"archive" | "provenance" | null>(null)
+  const [dragTarget, setDragTarget] = useState<"archive" | "provenance" | null>(
+    null,
+  )
+  const [installMode, setInstallMode] = useState<"url" | "files">("url")
 
   function choose(target: "archive" | "provenance", file: File | undefined) {
     if (!file) return
@@ -433,7 +500,10 @@ function ContextInstallCard({
     else onProvenance(file)
   }
 
-  function drop(target: "archive" | "provenance", event: DragEvent<HTMLLabelElement>) {
+  function drop(
+    target: "archive" | "provenance",
+    event: DragEvent<HTMLLabelElement>,
+  ) {
     event.preventDefault()
     setDragTarget(null)
     choose(target, event.dataTransfer.files[0])
@@ -444,47 +514,102 @@ function ContextInstallCard({
       <CardHeader>
         <CardTitle>Install context</CardTitle>
         <CardDescription>
-          Upload a ZIP containing context directories and a matching PROVENANCE.md, or install a
-          generic HTTPS archive. The provenance preview is editable before installation.
+          Upload a ZIP containing context directories and a matching
+          PROVENANCE.md, or install a generic HTTPS archive. The provenance
+          preview is editable before installation.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        <div className="space-y-2">
-          <label className="text-sm text-parchment/80">HTTPS repository/archive URL</label>
-          <input className="w-full rounded-md border border-void-700 bg-void-950 p-2" value={contextUrl} onChange={(event) => onUrl(event.target.value)} placeholder="https://example.com/context.tar.gz" />
-          <Button variant="outline" onClick={onPreview} disabled={!contextUrl.trim() || previewingProvenance || installing}>
-            {previewingProvenance ? "Generating provenance…" : "Generate provenance"}
-          </Button>
+        <div
+          className="flex gap-1 border-b border-void-800"
+          role="tablist"
+          aria-label="Context installation method"
+        >
+          {(["url", "files"] as const).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              role="tab"
+              aria-selected={installMode === mode}
+              onClick={() => setInstallMode(mode)}
+              className={cn(
+                "border-b-2 px-3 py-2 text-sm capitalize transition-colors",
+                installMode === mode
+                  ? "border-arcane-400 text-parchment"
+                  : "border-transparent text-parchment/55 hover:text-parchment",
+              )}
+            >
+              {mode === "url" ? "URL" : "Files"}
+            </button>
+          ))}
         </div>
-        <textarea className="min-h-36 w-full rounded-md border border-void-700 bg-void-950 p-2 text-sm" value={provenanceText} onChange={(event) => onProvenanceText(event.target.value)} placeholder="Generated provenance preview appears here; edit it before installing." />
-        <div className="grid gap-4 sm:grid-cols-2">
-          <DropZone
-            label="Context ZIP"
-            hint="Drop a .zip file here"
-            file={archive}
-            active={dragTarget === "archive"}
-            onDragEnter={() => setDragTarget("archive")}
-            onDragLeave={() => setDragTarget(null)}
-            onDrop={(event) => drop("archive", event)}
-            onChange={(file) => choose("archive", file)}
-            accept=".zip,application/zip"
-          />
-          <DropZone
-            label="PROVENANCE.md"
-            hint="Drop the provenance file here"
-            help={<ProvenancePopover />}
-            file={provenance}
-            active={dragTarget === "provenance"}
-            onDragEnter={() => setDragTarget("provenance")}
-            onDragLeave={() => setDragTarget(null)}
-            onDrop={(event) => drop("provenance", event)}
-            onChange={(file) => choose("provenance", file)}
-            accept=".md,text/markdown,text/plain"
-          />
-        </div>
+        {installMode === "url" && (
+          <div className="space-y-2">
+            <label className="text-sm text-parchment/80">
+              HTTPS repository/archive URL
+            </label>
+            <input
+              className="text-monospace w-full rounded-md border border-void-700 bg-void-950 p-2"
+              value={contextUrl}
+              onChange={(event) => onUrl(event.target.value)}
+              placeholder="https://github.com/owner/repo"
+            />
+            <Button
+              variant="outline"
+              onClick={onPreview}
+              disabled={
+                !contextUrl.trim() || previewingProvenance || installing
+              }
+            >
+              {previewingProvenance
+                ? "Generating provenance…"
+                : "Generate provenance"}
+            </Button>
+            <textarea
+              className="min-h-36 w-full rounded-md border border-void-700 bg-void-950 p-2 text-sm"
+              value={provenanceText}
+              onChange={(event) => onProvenanceText(event.target.value)}
+              placeholder="Generated provenance preview appears here; edit it before installing."
+            />
+          </div>
+        )}
+        {installMode === "files" && (
+          <div className="grid gap-4 sm:grid-cols-2">
+            <DropZone
+              label="Context ZIP"
+              hint="Drop a .zip file here"
+              file={archive}
+              active={dragTarget === "archive"}
+              onDragEnter={() => setDragTarget("archive")}
+              onDragLeave={() => setDragTarget(null)}
+              onDrop={(event) => drop("archive", event)}
+              onChange={(file) => choose("archive", file)}
+              accept=".zip,application/zip"
+            />
+            <DropZone
+              label="PROVENANCE.md"
+              hint="Drop the provenance file here"
+              help={<ProvenancePopover />}
+              file={provenance}
+              active={dragTarget === "provenance"}
+              onDragEnter={() => setDragTarget("provenance")}
+              onDragLeave={() => setDragTarget(null)}
+              onDrop={(event) => drop("provenance", event)}
+              onChange={(file) => choose("provenance", file)}
+              accept=".md,text/markdown,text/plain"
+            />
+          </div>
+        )}
         {error != null && <ErrorNotice error={error} compact />}
         {message && <p className="text-sm text-verdant-400">{message}</p>}
-        <Button onClick={onInstall} disabled={(!archive || !provenance) && (!contextUrl.trim() || !provenanceText.trim()) || installing}>
+        <Button
+          onClick={() => onInstall(installMode)}
+          disabled={
+            installMode === "url"
+              ? !contextUrl.trim() || !provenanceText.trim()
+              : !archive || !provenance || installing
+          }
+        >
           {installing ? "Installing…" : "Install context"}
         </Button>
       </CardContent>
@@ -493,7 +618,16 @@ function ContextInstallCard({
 }
 
 function DropZone({
-  label, hint, help, file, active, onDragEnter, onDragLeave, onDrop, onChange, accept,
+  label,
+  hint,
+  help,
+  file,
+  active,
+  onDragEnter,
+  onDragLeave,
+  onDrop,
+  onChange,
+  accept,
 }: {
   label: string
   hint: string
@@ -515,7 +649,10 @@ function DropZone({
           ? "border-arcane-400 bg-arcane-500/15"
           : "border-void-700 bg-void-950/30 hover:border-arcane-500/70 hover:bg-arcane-500/5",
       )}
-      onDragEnter={(event) => { event.preventDefault(); onDragEnter() }}
+      onDragEnter={(event) => {
+        event.preventDefault()
+        onDragEnter()
+      }}
       onDragOver={(event) => event.preventDefault()}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
@@ -526,10 +663,20 @@ function DropZone({
         className="sr-only"
         onChange={(event) => onChange(event.target.files?.[0])}
       />
-      <UploadCloud className={cn("mb-4 h-14 w-14 text-arcane-400 transition-transform", active && "scale-110")} strokeWidth={1.7} />
-      <span className="text-sm font-medium text-parchment">{file ? file.name : label}</span>
+      <UploadCloud
+        className={cn(
+          "mb-4 h-14 w-14 text-arcane-400 transition-transform",
+          active && "scale-110",
+        )}
+        strokeWidth={1.7}
+      />
+      <span className="text-sm font-medium text-parchment">
+        {file ? file.name : label}
+      </span>
       {help}
-      <span className="mt-1 text-xs text-parchment/55">{file ? "Click to replace" : hint}</span>
+      <span className="mt-1 text-xs text-parchment/55">
+        {file ? "Click to replace" : hint}
+      </span>
     </label>
   )
 }
@@ -730,7 +877,8 @@ function Field({
           held && (
             <>
               {" "}
-              A key is in use: <code className="text-parchment/70">{held}</code>.
+              A key is in use: <code className="text-parchment/70">{held}</code>
+              .
             </>
           )
         )}
@@ -769,9 +917,7 @@ function Row({
       <dt className="pt-1 text-parchment/60">{label}</dt>
       <dd>
         {children}
-        {notice && (
-          <p className="mt-1 text-xs text-radiant-200">{notice}</p>
-        )}
+        {notice && <p className="mt-1 text-xs text-radiant-200">{notice}</p>}
       </dd>
     </div>
   )

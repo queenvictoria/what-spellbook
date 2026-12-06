@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 import shutil
 from pathlib import Path
+from typing import Callable
 
 from chromadb.api.shared_system_client import SharedSystemClient
 from langchain_chroma import Chroma
@@ -123,7 +124,8 @@ def reset_db(db_dir: str) -> None:
 
 
 def build_index(docs_path: Path, db_dir: str, srd_path: Path | None = None,
-                ionas_path: Path | None = None):
+                ionas_path: Path | None = None,
+                progress: Callable[[int, int], None] | None = None):
     """Read every spell markdown file, chunk it, and persist a fresh Chroma index.
 
     The vendored SRD is indexed into the same collection, one row per section. It is
@@ -132,7 +134,7 @@ def build_index(docs_path: Path, db_dir: str, srd_path: Path | None = None,
     fragment with no name. Sections longer than the chunk budget are split further, so a
     1,750-line class chapter does not become one embedding that matches everything weakly.
     """
-    md_files = list(docs_path.rglob("*.md"))
+    md_files = [path for path in docs_path.rglob("*.md") if "srd" not in path.parts and "classes" not in path.parts]
     logging.info(f"Discovered {len(md_files)} spell markdown files across subdirectories.")
 
     logging.info(
@@ -156,8 +158,16 @@ def build_index(docs_path: Path, db_dir: str, srd_path: Path | None = None,
     # the previous index still on disk.
     embeddings = get_embeddings()
     texts = [doc.page_content for doc in final_docs]
+    total = len(texts)
+    if progress:
+        progress(0, total)
     try:
-        vectors = embeddings.embed_documents(texts)
+        vectors = []
+        batch_size = 32
+        for start in range(0, total, batch_size):
+            vectors.extend(embeddings.embed_documents(texts[start:start + batch_size]))
+            if progress:
+                progress(min(start + batch_size, total), total)
     except Exception as e:
         failure = llm.embedding_failure(e)
         if failure is not None:
@@ -172,11 +182,18 @@ def build_index(docs_path: Path, db_dir: str, srd_path: Path | None = None,
         collection_metadata={"index_version": config.INDEX_VERSION, "hnsw:space": "l2",
                              "sources": available_sources(ionas_path)},
     )
-    db.add_texts(
-        texts,
-        metadatas=[doc.metadata for doc in final_docs],
-        ids=[f"{config.INDEX_VERSION}-{index}" for index in range(len(texts))],
-    )
+    # Chroma rejects a single request larger than its collection batch limit (5461 at
+    # runtime). Keep writes below that limit so larger installed context sets can index.
+    chroma_batch_size = 5000
+    metadatas = [doc.metadata for doc in final_docs]
+    ids = [f"{config.INDEX_VERSION}-{index}" for index in range(len(texts))]
+    for start in range(0, len(texts), chroma_batch_size):
+        end = min(start + chroma_batch_size, len(texts))
+        db.add_texts(
+            texts[start:end],
+            metadatas=metadatas[start:end],
+            ids=ids[start:end],
+        )
     logging.info(f"Rebuild Complete: Indexed {len(final_docs)} total text chunks into ChromaDB.")
     return db
 
@@ -368,6 +385,20 @@ def _ionas_documents(ionas_path: Path | None = None) -> list[Document]:
 
     logging.info(f"Indexed {len(documents)} rule(s) from the optional rulebook source.")
     return documents
+
+
+def remove_source_rows(source: str, db_dir=None) -> int:
+    """Remove indexed rows for an installed source immediately after deletion."""
+    path = config.resolve(db_dir or config.DB_DIR)
+    if not (path / "chroma.sqlite3").exists():
+        return 0
+    db = Chroma(persist_directory=str(path), embedding_function=get_embeddings())
+    payload = db.get(include=["metadatas"])
+    ids = [row_id for row_id, metadata in zip(payload.get("ids", []), payload.get("metadatas", []))
+           if source == "ionas-politis" and metadata.get("doc_type") == "ionas-politis"]
+    if ids:
+        db.delete(ids=ids)
+    return len(ids)
 
 
 def available_sources(ionas_path: Path | None = None) -> str:
