@@ -47,9 +47,9 @@ load_dotenv(ENV_FILE)
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 
 # --- DATA ---
-# User-installed context sources live below this directory. The shipped SRD is one source;
-# additional spell/rules corpora are discovered from installed subdirectories.
-DOCS_DIR = "context"
+# User-owned context lives in data/context; only the reviewed SRD is shipped under context/.
+USER_CONTEXT_DIR = "data/context"
+DOCS_DIR = "context/srd"
 DB_DIR = "./data/chroma_db"
 
 # Bump when the shape or meaning of the stored metadata changes, so a stale index is
@@ -608,5 +608,6 @@ DOCS_DIR_PATH = resolve(DOCS_DIR)
 DB_DIR_PATH = resolve(DB_DIR)
 CACHE_DIR_PATH = resolve(CACHE_DIR)
 CONTEXT_DIR_PATH = resolve(CONTEXT_DIR)
+USER_CONTEXT_DIR_PATH = resolve(USER_CONTEXT_DIR)
 CHARACTERS_DIR_PATH = resolve(CHARACTERS_DIR)
 IONAS_DIR_PATH = resolve(IONAS_DIR)

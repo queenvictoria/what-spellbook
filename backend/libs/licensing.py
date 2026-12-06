@@ -93,7 +93,7 @@ def sources() -> list[Source]:
             licence="GPL-3.0",
             licence_url="https://www.gnu.org/licenses/gpl-3.0.html",
             source_url="https://github.com/IonasPolitis/DnD-Character-Sheet-Helper",
-            provenance_url="/api/context/provenance/ionas-politis" if any((config.CONTEXT_DIR_PATH / name).is_file() for name in ("DnD-Character-Sheet-Helper.PROVENANCE.md", "DnD-Vault-Companion-main.PROVENANCE.md")) else None,
+            provenance_url="/api/context/provenance/ionas-politis" if any((config.USER_CONTEXT_DIR_PATH / name).is_file() for name in ("DnD-Character-Sheet-Helper.PROVENANCE.md", "DnD-Vault-Companion-main.PROVENANCE.md")) else None,
             attribution=(
                 "The optional second rules source is read in place from a checkout of "
                 "DnD Character Sheet Helper by Ionas Politis, licensed GPL-3.0. Its "

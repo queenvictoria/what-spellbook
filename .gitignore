@@ -1,4 +1,6 @@
 data
+# User-authored and user-installed context stays local and is never redistributed.
+data/context/
 # Your environment. Untracked and never rewritten by tooling - the committed template is
 # `.env.example`, which is where the documented variable names live.
 .env

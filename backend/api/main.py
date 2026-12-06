@@ -568,6 +568,11 @@ def create_app(
         except Exception:
             logging.debug("Could not read index breakdown.", exc_info=True)
         status["breakdown"] = breakdown
+        if status["state"] == "unknown" and breakdown:
+            status["state"] = "complete"
+            status["indexed"] = sum(item.chunks for item in breakdown)
+            status["total"] = status["indexed"]
+            status["index_version"] = indexing.index_metadata().get("index_version")
         return schemas.IndexStatusSchema(**status)
 
     @app.get("/api/context/index", response_model=schemas.IndexStatusSchema, tags=["settings"])
@@ -584,7 +589,9 @@ def create_app(
         def run():
             try:
                 def progress(indexed, total):
-                    state["index_status"].update(indexed=indexed, total=total)
+                    db_path = config.resolve(config.DB_DIR)
+                    size = sum(path.stat().st_size for path in db_path.rglob("*") if path.is_file()) if db_path.exists() else 0
+                    state["index_status"].update(indexed=indexed, total=total, size=size)
                 indexing.build_index(config.DOCS_DIR_PATH, config.DB_DIR, srd_path=config.CONTEXT_DIR_PATH / "srd",
                                      ionas_path=config.IONAS_DIR_PATH, progress=progress)
                 state["index_status"].update(state="complete", indexed_at=datetime.now(timezone.utc).isoformat(),
@@ -609,7 +616,7 @@ def create_app(
             raise _error(400, "The provenance upload must be a Markdown file.")
         try:
             installed = context_install.install(
-                await archive.read(), await provenance.read(), config.CONTEXT_DIR_PATH
+                await archive.read(), await provenance.read(), config.USER_CONTEXT_DIR_PATH
             )
         except context_install.ContextInstallError as error:
             raise _error(400, str(error)) from error
@@ -617,7 +624,7 @@ def create_app(
         # next index validation; no user-uploaded path or content is returned here.
         return schemas.ContextInstallSchema(
             installed=installed,
-            provenance="context/<context>.PROVENANCE.md",
+            provenance="data/context/<context>.PROVENANCE.md",
         )
 
     @app.post(
@@ -655,26 +662,38 @@ def create_app(
         try:
             archive = context_manager.download_archive(request.url)
             provenance = request.provenance.encode("utf-8")
-            installed = context_install.install(archive, provenance, config.CONTEXT_DIR_PATH)
+            installed = context_install.install(archive, provenance, config.USER_CONTEXT_DIR_PATH)
         except (context_manager.ContextManagerError, context_install.ContextInstallError) as error:
             raise _error(400, str(error)) from error
-        return schemas.ContextInstallSchema(installed=installed, provenance="context/PROVENANCE.md")
+        return schemas.ContextInstallSchema(installed=installed, provenance="data/context/<context>.PROVENANCE.md")
 
     @app.get("/api/context/installed", response_model=list[schemas.InstalledContextSchema], tags=["settings"])
     def installed_contexts():
-        root = config.CONTEXT_DIR_PATH
-        if not root.is_dir():
-            return []
+        root = config.USER_CONTEXT_DIR_PATH
         result = []
+        srd_path = config.CONTEXT_DIR_PATH / "srd"
+        result.append(schemas.InstalledContextSchema(
+            name="System Reference Document 5.2.1", key="srd",
+            provenance_url="/api/context/provenance/srd" if (srd_path / "PROVENANCE.md").is_file() else None,
+        ))
+        if not root.is_dir():
+            return result
         for path in sorted(root.iterdir()):
-            if not path.is_dir() or path.name.startswith("."):
+            if path.name.startswith(".") or path.name.endswith(".PROVENANCE.md"):
+                continue
+            if not path.is_dir() and not path.is_file():
                 continue
             source_key = "ionas-politis" if path.name in {"DnD-Character-Sheet-Helper", "DnD-Vault-Companion-main"} else path.name
-            display_name = "Vault Companion" if source_key == "ionas-politis" else path.name
+            display_name = "Vault Companion" if source_key == "ionas-politis" else ("Spell notes" if path.name == "spells.md" else path.name)
             provenance = (path / "PROVENANCE.md") if path.name == "srd" else root / f"{path.name}.PROVENANCE.md"
             result.append(schemas.InstalledContextSchema(
                 name=display_name, key=source_key,
                 provenance_url=f"/api/context/provenance/{source_key}" if provenance.is_file() else None,
+            ))
+        class_context = root / "classes"
+        if class_context.is_dir():
+            result.append(schemas.InstalledContextSchema(
+                name="Class context", key="classes", provenance_url=None,
             ))
         return result
 
@@ -685,7 +704,10 @@ def create_app(
     )
     def delete_context(source: str):
         try:
-            context_manager.delete(source, config.CONTEXT_DIR_PATH)
+            context_manager.delete(
+                source,
+                config.CONTEXT_DIR_PATH if source == "srd" else config.USER_CONTEXT_DIR_PATH,
+            )
         except context_manager.ContextManagerError as error:
             raise _error(404, str(error)) from error
         if source == "ionas-politis":
@@ -1501,11 +1523,11 @@ def create_app(
             # escape the context directory.
             if source == "ionas-politis":
                 candidates = ("DnD-Vault-Companion-main.PROVENANCE.md", "DnD-Character-Sheet-Helper.PROVENANCE.md")
-                path = next((config.CONTEXT_DIR_PATH / name for name in candidates if (config.CONTEXT_DIR_PATH / name).is_file()), config.CONTEXT_DIR_PATH / candidates[0])
+                path = next((config.USER_CONTEXT_DIR_PATH / name for name in candidates if (config.USER_CONTEXT_DIR_PATH / name).is_file()), config.USER_CONTEXT_DIR_PATH / candidates[0])
             else:
                 if not source or source in {".", ".."} or "/" in source or "\\" in source:
                     raise _error(404, "No provenance file is available for this context.")
-                path = config.CONTEXT_DIR_PATH / f"{source}.PROVENANCE.md"
+                path = config.USER_CONTEXT_DIR_PATH / f"{source}.PROVENANCE.md"
         if not path.is_file():
             raise _error(404, "No provenance file is available for this context.")
         return path.read_text(encoding="utf-8")

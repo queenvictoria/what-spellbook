@@ -208,7 +208,7 @@ def directory(override=None) -> Path:
     against the process CWD, which once made the cache and the rules context silently read a
     different directory depending on where the CLI was launched.
     """
-    return config.resolve(override or config.IONAS_DIR)
+    return config.resolve(override or config.USER_CONTEXT_DIR_PATH / "DnD-Vault-Companion-main" / "rulebook")
 
 
 def available(override=None) -> bool:

@@ -134,7 +134,10 @@ def build_index(docs_path: Path, db_dir: str, srd_path: Path | None = None,
     fragment with no name. Sections longer than the chunk budget are split further, so a
     1,750-line class chapter does not become one embedding that matches everything weakly.
     """
-    md_files = [path for path in docs_path.rglob("*.md") if "srd" not in path.parts and "classes" not in path.parts]
+    md_files = list(docs_path.rglob("*.md"))
+    user_context = config.USER_CONTEXT_DIR_PATH
+    if user_context.is_dir():
+        md_files.extend(user_context.rglob("*.md"))
     logging.info(f"Discovered {len(md_files)} spell markdown files across subdirectories.")
 
     logging.info(
@@ -189,11 +192,15 @@ def build_index(docs_path: Path, db_dir: str, srd_path: Path | None = None,
     ids = [f"{config.INDEX_VERSION}-{index}" for index in range(len(texts))]
     for start in range(0, len(texts), chroma_batch_size):
         end = min(start + chroma_batch_size, len(texts))
+        if progress:
+            progress(start, total)
         db.add_texts(
             texts[start:end],
             metadatas=metadatas[start:end],
             ids=ids[start:end],
         )
+        if progress:
+            progress(end, total)
     logging.info(f"Rebuild Complete: Indexed {len(final_docs)} total text chunks into ChromaDB.")
     return db
 

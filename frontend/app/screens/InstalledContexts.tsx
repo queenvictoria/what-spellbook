@@ -51,13 +51,24 @@ export function InstalledContexts({
   function chunksFor(source: { key: string }) {
     if (!indexStatus) return null
     const matches = indexStatus.breakdown.filter((item) =>
-      source.key === "srd" ? item.doc_type === "srd" : item.doc_type === "ionas-politis" && source.key === "ionas-politis",
+      source.key === "srd"
+        ? item.doc_type === "srd"
+        : source.key === "ionas-politis"
+          ? item.doc_type === "ionas-politis"
+          : item.source.includes(source.key),
     )
     const chunks = matches.reduce((total, item) => total + item.chunks, 0)
     return chunks > 0 ? chunks : null
   }
 
-  const installed = currentLicences.filter((source) => source.present)
+  const installed = currentInstalledSources.map((source) => {
+    const licence = currentLicences.find((item) => item.key === source.key)
+    return {
+      ...source,
+      note: licence?.note ?? "User-installed context available to the backend.",
+      source_url: licence?.source_url ?? null,
+    }
+  })
   const srd = currentLicences.find((source) => source.key === "srd")
 
   async function remove(source: string, name: string) {
@@ -82,9 +93,13 @@ export function InstalledContexts({
   async function update() {
     setBusy("srd")
     setError(null)
-    try {     await api.updateSrd()
-    setCurrentLicences((sources) => sources.map((source) => source.key === "srd" ? { ...source, present: true } : source))
-    setMessage("SRD updated.") }    catch (reason) { setError(reason) } finally { setBusy(null) }
+    try {
+      await api.updateSrd()
+      const [sources, installed] = await Promise.all([api.licensing(), api.installedContexts()])
+      setCurrentLicences(sources)
+      setCurrentInstalledSources(installed)
+      setMessage("SRD updated.")
+    } catch (reason) { setError(reason) } finally { setBusy(null) }
   }
 
   return (
@@ -122,12 +137,14 @@ export function InstalledContexts({
             {indexStatus.state === "error" && <p className="mt-2 text-xs text-red-300">{indexStatus.error}</p>}
           </div>
         )}
-        {installed.map((source) => (
+        {installed.filter((source, index, all) => all.findIndex((item) => item.key === source.key) === index).map((source) => (
           <div key={source.key} className="flex items-start justify-between gap-3 rounded-md border border-void-800 p-3">
             <div>
               <div className="flex items-center gap-2">
                 <p className="font-medium text-parchment/90">{source.name}</p>
-                {chunksFor(source) !== null && <Badge tone="muted">{chunksFor(source)!.toLocaleString()} chunks indexed</Badge>}
+                {chunksFor(source) !== null
+                  ? <Badge tone="muted">{chunksFor(source)!.toLocaleString()} chunks indexed</Badge>
+                  : <Badge tone="radiant">Not indexed</Badge>}
               </div>
               <p className="text-xs text-parchment/60">{source.note}</p>
               <div className="mt-2 flex gap-3 text-xs">
@@ -172,7 +189,7 @@ export function InstalledContexts({
             </Button>
           </div>
         )}
-        {currentInstalledSources.filter((source) => !currentLicences.some((licence) => licence.key === source.key && licence.present)).map((source) => (
+        {currentInstalledSources.filter((source, index, all) => all.findIndex((item) => item.key === source.key) === index).filter((source) => !installed.some((item) => item.key === source.key)).map((source) => (
           <div key={source.key} className="flex items-start justify-between gap-3 rounded-md border border-void-800 p-3">
             <div>
               <p className="font-medium text-parchment/90">{source.name}</p>

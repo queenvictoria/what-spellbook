@@ -135,7 +135,7 @@ export function SettingsScreen() {
         setInstalledSources(installed)
         setLicences(sources)
       })
-      .catch(() => undefined)
+      .catch(setContextError)
   }, [section])
 
   /**
@@ -549,7 +549,7 @@ function ContextInstallCard({
               HTTPS repository/archive URL
             </label>
             <input
-              className="text-monospace w-full rounded-md border border-void-700 bg-void-950 p-2"
+              className="font-mono text-sm w-full rounded-md border border-void-700 bg-void-950 p-2"
               value={contextUrl}
               onChange={(event) => onUrl(event.target.value)}
               placeholder="https://github.com/owner/repo"

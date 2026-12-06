@@ -258,7 +258,7 @@ class SpellbookService:
         self.db_version = config.INDEX_VERSION if db_version is None else db_version
         self.refresh = refresh
         self.books = config.select_book_count() if books is None else books
-        self.context_dir = context_dir or config.CONTEXT_DIR_PATH
+        self.context_dir = context_dir or config.USER_CONTEXT_DIR_PATH
         self.cache_dir = cache_dir or config.CACHE_DIR_PATH
         # The model settings a client sent, resolved against the environment. Held rather than
         # passed to each call because a client is constructed here and then used by a dozen

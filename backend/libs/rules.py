@@ -1807,7 +1807,7 @@ def class_context_files() -> list[Path]:
     ``classes/<class>/subclass/<patron>.md``, so the class level is walked rather than
     assumed - a second class drops in without an edit here.
     """
-    root = config.CONTEXT_DIR_PATH / CLASS_CONTEXT_DIR
+    root = config.USER_CONTEXT_DIR_PATH / CLASS_CONTEXT_DIR
     if not root.is_dir():
         return []
     found: list[Path] = []
@@ -1840,8 +1840,8 @@ def class_context_path(relative: str) -> Path:
         if wanted.startswith(prefix):
             wanted = wanted.removeprefix(prefix)
             break
-    candidate = (config.CONTEXT_DIR_PATH / CLASS_CONTEXT_DIR / wanted).resolve()
-    root = (config.CONTEXT_DIR_PATH / CLASS_CONTEXT_DIR).resolve()
+    candidate = (config.USER_CONTEXT_DIR_PATH / CLASS_CONTEXT_DIR / wanted).resolve()
+    root = (config.USER_CONTEXT_DIR_PATH / CLASS_CONTEXT_DIR).resolve()
     if not candidate.is_relative_to(root) or candidate.suffix != ".md":
         raise RulesUnavailable(f"'{relative}' is not a class context file.")
     if not candidate.is_file():

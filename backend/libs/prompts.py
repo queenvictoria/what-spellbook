@@ -92,7 +92,7 @@ def load_rule_context(character: dict, context_dir=None) -> str:
     Returns an empty string when nothing is found, so a missing ``context/``
     directory degrades to "no rules supplied" rather than crashing the REPL.
     """
-    root = Path(context_dir) if context_dir is not None else config.CONTEXT_DIR_PATH
+    root = Path(context_dir) if context_dir is not None else config.USER_CONTEXT_DIR_PATH
     if not root.is_dir():
         return ""
 
