@@ -101,6 +101,7 @@ class AnswerSchema(BaseModel):
     answer: str
     source: str
     field_name: str | None = None
+    model_notice: str | None = None
     citations: list[str] = Field(default_factory=list)
     from_cache: bool = False
     # The documents this answer was given, by name. Exposed because an answer that reports
@@ -115,7 +116,9 @@ class AnswerSchema(BaseModel):
     def from_answer(cls, answer) -> "AnswerSchema":
         return cls(
             question=answer.question, answer=answer.answer, source=answer.source,
-            field_name=answer.field_name, citations=list(answer.citations or []),
+            field_name=answer.field_name,
+            model_notice=getattr(answer, "model_notice", None),
+            citations=list(answer.citations or []),
             from_cache=answer.from_cache, attachments=list(answer.attachments or []),
             thread_id=getattr(answer, "thread_id", None),
         )
@@ -404,11 +407,14 @@ class SettingsSchema(BaseModel):
     * ``client`` - where a browser keeps its settings, so the page can say so.
     """
 
+    version: str
     fields: list[SettingFieldSchema] = Field(default_factory=list)
     reasoning_model: str | None = None
     reasoning_provider: str | None = None
     fast_model: str | None = None
     fast_provider: str | None = None
+    reasoning_notice: str | None = None
+    fast_notice: str | None = None
     # Which settings the process pinned at launch, and therefore ignores a browser's value for.
     pinned: list[str] = Field(default_factory=list)
     # True when any of them is pinned, so the page can lead with the caveat rather than hope
@@ -418,6 +424,11 @@ class SettingsSchema(BaseModel):
     # used to be: the page should be able to say *where* a value lives, and "in this browser"
     # is a different and more surprising answer than "in a file on the server".
     client_storage: str = "localStorage"
+
+
+class ContextInstallSchema(BaseModel):
+    installed: list[str] = Field(default_factory=list)
+    provenance: str
 
 
 class SettingsRequest(BaseModel):

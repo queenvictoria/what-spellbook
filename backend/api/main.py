@@ -56,6 +56,7 @@ from backend.libs import (
     character_import,
     characters,
     config,
+    context_install,
     indexing,
     ionas,
     licensing,
@@ -184,7 +185,7 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
     """
     app = FastAPI(
         title="what-spellbook API",
-        version="1.0.0",
+        version=config.APP_VERSION,
         description=(
             "Spell recommendations and character lookups for a D&D 5.5e (2024) Warlock. "
             "The rules answers are grounded in the 2024 SRD only."
@@ -413,12 +414,33 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
             setting.key for setting in config.MODEL_SETTINGS
             if config._clean(launch.get(setting.env))
         ]
+        notices = {
+            "reasoning": None,
+            "fast": None,
+        }
+        for role, provider_name, model_name, model_key, provider_key in (
+            ("reasoning", reasoning_provider, reasoning_model, "reasoning_model", "reasoning_provider"),
+            ("fast", fast_provider, fast_model, "fast_model", "fast_provider"),
+        ):
+            if model_key in pinned or provider_key in pinned:
+                notices[role] = (
+                    f"Using {provider_name} / {model_name} because this setting was pinned "
+                    "when the server started; browser settings cannot override it."
+                )
+            elif provider_name == "ollama" and model_name == config.OLLAMA_MODEL:
+                notices[role] = (
+                    f"Using Ollama / {model_name}. A remote provider was not selected, "
+                    "usually because its API key is missing or unusable."
+                )
         return schemas.SettingsSchema(
+            version=config.APP_VERSION,
             fields=fields,
             reasoning_model=reasoning_model,
             reasoning_provider=reasoning_provider,
             fast_model=fast_model,
             fast_provider=fast_provider,
+            reasoning_notice=notices["reasoning"],
+            fast_notice=notices["fast"],
             pinned=pinned,
             any_pinned=bool(pinned),
         )
@@ -462,6 +484,27 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
             state["overrides"].update(request.supplied())
         state["services"].clear()
         return settings_payload()
+
+    # --- context installation ---
+
+    @app.post("/api/context/install", response_model=schemas.ContextInstallSchema,
+              tags=["settings"])
+    async def install_context(archive: UploadFile = File(...), provenance: UploadFile = File(...)):
+        """Install a local ZIP package and its required PROVENANCE.md sibling."""
+        if provenance.filename != "PROVENANCE.md":
+            raise _error(400, "The provenance upload must be named PROVENANCE.md.")
+        try:
+            installed = context_install.install(
+                await archive.read(), await provenance.read(), config.CONTEXT_DIR_PATH
+            )
+        except context_install.ContextInstallError as error:
+            raise _error(400, str(error)) from error
+        # A changed context source must be picked up by directory-derived readers and by the
+        # next index validation; no user-uploaded path or content is returned here.
+        return schemas.ContextInstallSchema(
+            installed=installed,
+            provenance="context/PROVENANCE.md",
+        )
 
     # --- generation ---
 

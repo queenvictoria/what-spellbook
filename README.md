@@ -50,12 +50,25 @@ which is CC-BY-4.0. See `context/srd/PROVENANCE.md` for attribution. The same fi
 indexed into the vector store, one row per section, so the rulebook is searchable alongside
 the spells.
 
+Rules model calls emit structured `rules_llm_request` and `rules_llm_response` records in the
+backend logs. They include the full prompt, retrieved and character context, conversation
+history, actual client model/provider, configured temperature, and response. These logs can
+contain user-provided questions and conversation text. A cached answer emits a
+`rules_llm_cache_hit` record instead and explicitly has no model or prompt, because no model
+call occurred. For Ollama, a `null` temperature means the application did not set one and
+the provider default is used.
+
 - https://github.com/downfallx/dnd-5e-srd-markdown/blob/master/spells.md
 - https://drive.google.com/drive/folders/16T2y1UaSgLQtEBWXmSU3zc0L7L6TKVT8
 - https://www.dndbeyond.com/srd
 - https://toolsandtaverns.com/spells
 - https://dungeonmister.com/guides/classes-in-dungeons-dragons/celestial-warlock-dnd-2024-guide/
 - https://www.dndbeyond.com/classes/2190885-warlock#CelestialPatron
+
+### LLM models
+
+- [https://arxiv.org/html/2510.18112v1](Paper on LLMs for DND)
+- [https://huggingface.co/ostamand/RollMind-v1-gemma3-12b](Rollmind: 2024 tuned model)
 
 ### Fetched, not committed
 
@@ -96,6 +109,20 @@ long-form record; a test pins its SRD sentence to the module's so the two cannot
 
 **No licence has been chosen for this project's own code**, so there is no root `LICENSE`.
 That is a decision still to make, not an oversight.
+
+## Desktop packaging
+
+The local Electron wrapper packages the built React UI and starts the existing FastAPI service as a child process. It does not bundle user data, the vendored/fetched `context/` tree, `.env` files, or secret material. The application version is the semver in [`VERSION`](./VERSION), mirrored by the frontend and Electron manifests and shown in Settings.
+
+From the repository root:
+
+```bash
+npm install
+npm run dist:linux   # AppImage and deb
+npm run dist:win     # NSIS installer and portable executable (run on Windows or with Wine)
+```
+
+The generated installers are written to `dist-electron/`. The packaged app expects Python (and the backend dependencies) to be available on the target machine; set `PYTHON` if the interpreter is not `python3`/`python`. Use `npm run electron:local` to open the built local app, or `npm run electron:dev` alongside the existing Vite/API development servers for hot reload.
 
 ## Versions
 
@@ -178,6 +205,7 @@ typed error to a status code. That is what keeps the CLI and the API from drifti
 | Endpoint                           | Purpose                                                                   |
 | ---------------------------------- | ------------------------------------------------------------------------- |
 | `GET /api/health`                  | Liveness, loaded model, index version                                     |
+| `GET /api/settings`                | Editable settings and application semver                                 |
 | `GET /api/characters`              | Sheet names on disk, for a picker                                         |
 | `GET /api/character`               | The loaded sheet                                                          |
 | `GET /api/character/ask?question=` | The `/c` command                                                          |
@@ -868,14 +896,14 @@ hf.co/mradermacher/RollMind-v1-gemma3-12b-GGUF:Q4_K_M
 Reading a slash as "remote" sent that local model to OpenRouter, where it failed with a message
 about an API key. The provider is now explicit:
 
-| `LLM_PROVIDER` | `LLM_MODEL`                                    | Provider used         |
-| -------------- | ---------------------------------------------- | --------------------- |
-| unset          | unset, `OPENROUTER_API_KEY` set                | OpenRouter, `deepseek/deepseek-v4.1-flash-1017` |
-| unset          | unset, no key                                  | Ollama, `qwen3.5:4b`  |
-| `openrouter`   | `deepseek/deepseek-v4.1-flash-1017`            | OpenRouter            |
-| `claude`       | `claude-sonnet-4-5`                            | Claude                |
-| `ollama`       | `qwen2.5-coder:7b-instruct`                    | Ollama                |
-| `ollama`       | `hf.co/mradermacher/RollMind-v1-…:Q4_K_M`      | Ollama                |
+| `LLM_PROVIDER` | `LLM_MODEL`                               | Provider used                                   |
+| -------------- | ----------------------------------------- | ----------------------------------------------- |
+| unset          | unset, `OPENROUTER_API_KEY` set           | OpenRouter, `deepseek/deepseek-v4.1-flash-1017` |
+| unset          | unset, no key                             | Ollama, `qwen3.5:4b`                            |
+| `openrouter`   | `deepseek/deepseek-v4.1-flash-1017`       | OpenRouter                                      |
+| `claude`       | `claude-sonnet-4-5`                       | Claude                                          |
+| `ollama`       | `qwen2.5-coder:7b-instruct`               | Ollama                                          |
+| `ollama`       | `hf.co/mradermacher/RollMind-v1-…:Q4_K_M` | Ollama                                          |
 
 With **no provider set** the name is still read the old way — a slash means OpenRouter — so an
 existing one-off command keeps working. Naming a provider overrides that entirely, which is what
@@ -961,10 +989,10 @@ thing deliberately.
 
 One rule overrides the browser, and it is the only one:
 
-| Layer | Wins when | Example |
-| --- | --- | --- |
-| The launch environment | always | `LLM_MODEL=qwen3.5:4b python -m backend` |
-| The browser | otherwise | a model set on the Settings tab |
+| Layer                  | Wins when | Example                                  |
+| ---------------------- | --------- | ---------------------------------------- |
+| The launch environment | always    | `LLM_MODEL=qwen3.5:4b python -m backend` |
+| The browser            | otherwise | a model set on the Settings tab          |
 
 A process started with an explicit model is a statement about _that process_, so a browser tab
 must not be able to second-guess it — a container or a CLI run would otherwise be silently

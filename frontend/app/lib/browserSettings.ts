@@ -16,8 +16,8 @@
  * made, so it cannot even be sent anywhere.
  */
 
-/** `VITE_API_BASE` from the build, or the dev server every `npm run dev` wants. */
-export const BUILD_API_BASE = import.meta.env.VITE_API_BASE ?? 'http://localhost:8000'
+/** `VITE_API_BASE` from the build, or the local API used by Electron and Vite. */
+export const BUILD_API_BASE = import.meta.env.VITE_API_BASE ?? 'http://127.0.0.1:8000'
 
 const API_BASE_KEY = 'what-loadout.apiBase'
 const MODELS_KEY = 'what-loadout.models'

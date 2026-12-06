@@ -7,6 +7,7 @@ import type {
   CharacterEntry,
   CharacterImport,
   CharacterParse,
+  ContextInstall,
   ClassContext,
   ClassContextFile,
   Conversation,
@@ -404,6 +405,13 @@ export const api = {
    */
   saveSettings: (patch: SettingsPatch) =>
     request<Settings>('/api/settings', { method: 'PUT', body: JSON.stringify(patch) }),
+
+  installContext: (archive: File, provenance: File) => {
+    const body = new FormData()
+    body.append('archive', archive)
+    body.append('provenance', provenance)
+    return request<ContextInstall>('/api/context/install', { method: 'POST', body })
+  },
 
   rate: (
     id: string,

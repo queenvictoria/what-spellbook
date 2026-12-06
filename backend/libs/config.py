@@ -10,13 +10,27 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
 from dotenv import load_dotenv
 
+
+_SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$")
+
 # backend/libs/config.py -> backend/libs -> backend -> repo root
 ROOT = Path(__file__).resolve().parents[2]
+
+
+def _read_version() -> str:
+    version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+    if not _SEMVER.fullmatch(version):
+        raise RuntimeError(f"Invalid application version: {version!r}")
+    return version
+
+
+APP_VERSION = _read_version()
 
 # Pull CHARACTER (and friends) out of the untracked .env file at the repo root.
 ENV_FILE = ROOT / ".env"

@@ -1,0 +1,55 @@
+{
+  "name": "what-loadout",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local spellbook recommendation app",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "frontend:build": "npm --prefix frontend run build",
+    "electron:dev": "electron . --dev",
+    "electron:local": "npm run frontend:build && electron .",
+    "electron:package": "npm run frontend:build && electron-builder",
+    "dist": "npm run frontend:build && electron-builder --win --linux",
+    "dist:win": "npm run frontend:build && electron-builder --win",
+    "dist:linux": "npm run frontend:build && electron-builder --linux",
+    "electron": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^39.2.7",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "com.whatloadout.app",
+    "productName": "What Loadout",
+    "asar": false,
+    "files": [
+      "electron/**/*",
+      "backend/**/*",
+      "frontend/dist/**/*",
+      "package.json",
+      "!context{,/**/*}",
+      "!data{,/**/*}",
+      "!.env{,.*}",
+      "!**/*.env",
+      "!**/*.key",
+      "!**/*.pem",
+      "!**/secrets{,/**/*}",
+      "!**/node_modules/.cache{,/**/*}",
+      "!frontend/node_modules{,/**/*}"
+    ],
+    "directories": {
+      "output": "dist-electron"
+    },
+    "win": {
+      "target": ["nsis", "portable"]
+    },
+    "linux": {
+      "target": ["AppImage", "deb"],
+      "category": "Utility"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  }
+}

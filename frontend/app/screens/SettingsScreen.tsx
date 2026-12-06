@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from "react"
+import type { DragEvent } from "react"
 import {
   AlertTriangle,
   Check,
   Eye,
+  UploadCloud,
   EyeOff,
   Pin,
   RotateCcw,
@@ -59,6 +61,11 @@ export function SettingsScreen() {
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<unknown>(null)
   const [saved, setSaved] = useState(false)
+  const [contextArchive, setContextArchive] = useState<File | null>(null)
+  const [provenance, setProvenance] = useState<File | null>(null)
+  const [installingContext, setInstallingContext] = useState(false)
+  const [contextMessage, setContextMessage] = useState<string | null>(null)
+  const [contextError, setContextError] = useState<unknown>(null)
 
   /**
    * Read the server's definitions, apply what this browser has stored, and push it back.
@@ -273,14 +280,19 @@ export function SettingsScreen() {
           </CardDescription>
         </CardHeader>
         <CardContent>
+          {settings.reasoning_notice && (
+            <p className="mb-3 rounded-md border border-red-400/60 bg-red-500/10 p-3 text-sm text-red-200">
+              {settings.reasoning_notice}
+            </p>
+          )}
           <dl className="divide-y divide-void-800 text-sm">
-            <Row label="Reasoning">
+            <Row label="Reasoning" notice={settings.reasoning_notice}>
               <Resolved
                 model={settings.reasoning_model}
                 provider={settings.reasoning_provider}
               />
             </Row>
-            <Row label="Fast">
+            <Row label="Fast" notice={settings.fast_notice}>
               <Resolved
                 model={settings.fast_model}
                 provider={settings.fast_provider}
@@ -290,8 +302,153 @@ export function SettingsScreen() {
         </CardContent>
       </Card>
 
+      <Card>
+        <CardHeader>
+          <CardTitle>Application</CardTitle>
+          <CardDescription>Runtime version reported by the backend.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <code className="text-sm text-parchment/90">v{settings.version}</code>
+        </CardContent>
+      </Card>
+
+      <ContextInstallCard
+        archive={contextArchive}
+        provenance={provenance}
+        installing={installingContext}
+        message={contextMessage}
+        error={contextError}
+        onArchive={setContextArchive}
+        onProvenance={setProvenance}
+        onInstall={async () => {
+          if (!contextArchive || !provenance) return
+          setInstallingContext(true)
+          setContextError(null)
+          setContextMessage(null)
+          try {
+            const result = await api.installContext(contextArchive, provenance)
+            setContextMessage(`Installed: ${result.installed.join(", ")}`)
+            setContextArchive(null)
+            setProvenance(null)
+          } catch (e) {
+            setContextError(e)
+          } finally {
+            setInstallingContext(false)
+          }
+        }}
+      />
       <ApiBaseCard />
     </div>
+  )
+}
+
+function ContextInstallCard({
+  archive, provenance, installing, message, error, onArchive, onProvenance, onInstall,
+}: {
+  archive: File | null
+  provenance: File | null
+  installing: boolean
+  message: string | null
+  error: unknown
+  onArchive: (file: File | null) => void
+  onProvenance: (file: File | null) => void
+  onInstall: () => void
+}) {
+  const [dragTarget, setDragTarget] = useState<"archive" | "provenance" | null>(null)
+
+  function choose(target: "archive" | "provenance", file: File | undefined) {
+    if (!file) return
+    if (target === "archive") onArchive(file)
+    else onProvenance(file)
+  }
+
+  function drop(target: "archive" | "provenance", event: DragEvent<HTMLLabelElement>) {
+    event.preventDefault()
+    setDragTarget(null)
+    choose(target, event.dataTransfer.files[0])
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Install context</CardTitle>
+        <CardDescription>
+          Upload a ZIP containing context directories and a matching PROVENANCE.md. Files stay
+          on this local API; archives are validated and never fetched from a URL.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <DropZone
+            label="Context ZIP"
+            hint="Drop a .zip file here"
+            file={archive}
+            active={dragTarget === "archive"}
+            onDragEnter={() => setDragTarget("archive")}
+            onDragLeave={() => setDragTarget(null)}
+            onDrop={(event) => drop("archive", event)}
+            onChange={(file) => choose("archive", file)}
+            accept=".zip,application/zip"
+          />
+          <DropZone
+            label="PROVENANCE.md"
+            hint="Drop the provenance file here"
+            file={provenance}
+            active={dragTarget === "provenance"}
+            onDragEnter={() => setDragTarget("provenance")}
+            onDragLeave={() => setDragTarget(null)}
+            onDrop={(event) => drop("provenance", event)}
+            onChange={(file) => choose("provenance", file)}
+            accept=".md,text/markdown,text/plain"
+          />
+        </div>
+        {error != null && <ErrorNotice error={error} compact />}
+        {message && <p className="text-sm text-verdant-400">{message}</p>}
+        <Button onClick={onInstall} disabled={!archive || !provenance || installing}>
+          {installing ? "Installing…" : "Install context"}
+        </Button>
+      </CardContent>
+    </Card>
+  )
+}
+
+function DropZone({
+  label, hint, file, active, onDragEnter, onDragLeave, onDrop, onChange, accept,
+}: {
+  label: string
+  hint: string
+  file: File | null
+  active: boolean
+  onDragEnter: () => void
+  onDragLeave: () => void
+  onDrop: (event: DragEvent<HTMLLabelElement>) => void
+  onChange: (file: File | undefined) => void
+  accept: string
+}) {
+  return (
+    <label
+      className={cn(
+        "group relative flex min-h-52 cursor-pointer flex-col items-center justify-center rounded-xl",
+        "border-2 border-dashed px-5 py-6 text-center transition-colors",
+        active
+          ? "border-arcane-400 bg-arcane-500/15"
+          : "border-void-700 bg-void-950/30 hover:border-arcane-500/70 hover:bg-arcane-500/5",
+      )}
+      onDragEnter={(event) => { event.preventDefault(); onDragEnter() }}
+      onDragOver={(event) => event.preventDefault()}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
+      <input
+        type="file"
+        accept={accept}
+        className="sr-only"
+        onChange={(event) => onChange(event.target.files?.[0])}
+      />
+      <UploadCloud className={cn("mb-4 h-14 w-14 text-arcane-400 transition-transform", active && "scale-110")} strokeWidth={1.7} />
+      <span className="text-sm font-medium text-parchment">{file ? file.name : label}</span>
+      <span className="mt-1 text-xs text-parchment/55">{file ? "Click to replace" : hint}</span>
+    </label>
   )
 }
 
@@ -518,15 +675,22 @@ function Resolved({
 
 function Row({
   label,
+  notice,
   children,
 }: {
   label: string
+  notice: string | null
   children: React.ReactNode
 }) {
   return (
-    <div className="grid grid-cols-[8rem_1fr] items-center gap-4 py-2">
-      <dt className="text-parchment/60">{label}</dt>
-      <dd>{children}</dd>
+    <div className="grid grid-cols-[8rem_1fr] items-start gap-4 py-2">
+      <dt className="pt-1 text-parchment/60">{label}</dt>
+      <dd>
+        {children}
+        {notice && (
+          <p className="mt-1 text-xs text-radiant-200">{notice}</p>
+        )}
+      </dd>
     </div>
   )
 }

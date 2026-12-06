@@ -92,6 +92,7 @@ export interface Answer {
   answer: string
   source: 'sheet' | 'model' | 'rules' | 'rules-inferred'
   field_name: string | null
+  model_notice: string | null
   citations: string[]
   from_cache: boolean
   /**
@@ -454,11 +455,14 @@ export interface SettingField {
  * key, and a pinned field overrides its box whatever the box says.
  */
 export interface Settings {
+  version: string
   fields: SettingField[]
   reasoning_model: string | null
   reasoning_provider: string | null
   fast_model: string | null
   fast_provider: string | null
+  reasoning_notice: string | null
+  fast_notice: string | null
   /**
    * The settings this server pinned in its environment before it started.
    *
@@ -479,6 +483,11 @@ export interface Settings {
  * is what keeps a key alive across saves: the secret box is never pre-filled, so the page
  * cannot resend a key it holds, and treating "not resent" as "cleared" wiped it every time.
  */
+export interface ContextInstall {
+  installed: string[]
+  provenance: string
+}
+
 export interface SettingsPatch {
   reasoning_provider?: string
   reasoning_model?: string

@@ -396,6 +396,7 @@ def test_get_settings_lists_every_editable_field(api):
         "api_key", "anthropic_api_key", "ollama_model",
     ]
     assert body["client_storage"] == "localStorage"
+    assert body["version"] == config.APP_VERSION
 
 
 def test_every_field_names_the_card_it_belongs_in(api):

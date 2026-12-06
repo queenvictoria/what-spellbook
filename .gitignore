@@ -13,10 +13,8 @@ __pycache__/
 .cache/
 
 
-# Root-level Node leftovers from the retired browser-only RAG plan. Scoped to the root
-# with a leading slash so the front end, which has to commit its lockfile, still can.
+# Root Electron packaging dependencies are installed here; keep their lockfile tracked.
 /node_modules/
-/package-lock.json
 
 # A fetched third-party plugin checkout (see DnD-Character-Sheet-Helper.PROVENANCE.md,
 # which sits outside this directory for the reason below). Ignored rather than committed

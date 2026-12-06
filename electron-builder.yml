@@ -1,0 +1,30 @@
+appId: com.whatloadout.app
+productName: What Loadout
+asar: false
+directories:
+  output: dist-electron
+files:
+  - electron/**
+  - backend/**
+  - frontend/dist/**
+  - package.json
+  - '!context{,/**}'
+  - '!data{,/**}'
+  - '!.env{,.*}'
+  - '!**/*.env'
+  - '!**/*.key'
+  - '!**/*.pem'
+  - '!**/secrets{,/**}'
+  - '!frontend/node_modules{,/**}'
+win:
+  target:
+    - nsis
+    - portable
+linux:
+  target:
+    - AppImage
+    - deb
+  category: Utility
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
