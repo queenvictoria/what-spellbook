@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
+import { NavLink, useLocation } from "react-router-dom"
 import type { DragEvent } from "react"
 import {
   AlertTriangle,
@@ -13,8 +14,9 @@ import {
 } from "lucide-react"
 
 import { api } from "@/api/client"
-import type { Settings, SettingField } from "@/api/types"
+import type { ClassContextFile, InstalledContext, LicenceSource, Settings, SettingField } from "@/api/types"
 import { ErrorNotice } from "@/components/ErrorNotice"
+import { ProvenancePopover } from "@/components/ProvenancePopover"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -38,6 +40,7 @@ import {
   type StoredModelSettings,
 } from "@/lib/browserSettings"
 import { cn } from "@/lib/utils"
+import { InstalledContexts } from "./InstalledContexts"
 
 /**
  * Where the app reads its configuration from: this browser.
@@ -54,6 +57,8 @@ import { cn } from "@/lib/utils"
  *   server restart does not quietly revert the choice.
  */
 export function SettingsScreen() {
+  const location = useLocation()
+  const section = location.pathname.split("/").at(-1) ?? "models"
   const [settings, setSettings] = useState<Settings | null>(null)
   const [error, setError] = useState<unknown>(null)
   const [drafts, setDrafts] = useState<Record<string, string>>({})
@@ -62,10 +67,16 @@ export function SettingsScreen() {
   const [saveError, setSaveError] = useState<unknown>(null)
   const [saved, setSaved] = useState(false)
   const [contextArchive, setContextArchive] = useState<File | null>(null)
+  const [contextUrl, setContextUrl] = useState("")
   const [provenance, setProvenance] = useState<File | null>(null)
+  const [provenanceText, setProvenanceText] = useState("")
+  const [previewingProvenance, setPreviewingProvenance] = useState(false)
   const [installingContext, setInstallingContext] = useState(false)
   const [contextMessage, setContextMessage] = useState<string | null>(null)
   const [contextError, setContextError] = useState<unknown>(null)
+  const [installedContexts, setInstalledContexts] = useState<ClassContextFile[]>([])
+  const [installedSources, setInstalledSources] = useState<InstalledContext[]>([])
+  const [licences, setLicences] = useState<LicenceSource[]>([])
 
   /**
    * Read the server's definitions, apply what this browser has stored, and push it back.
@@ -103,6 +114,17 @@ export function SettingsScreen() {
   }, [])
 
   useEffect(load, [load])
+
+  useEffect(() => {
+    if (section !== "context") return
+    Promise.all([api.classContextFiles(), api.licensing(), api.installedContexts()])
+      .then(([files, sources, installed]) => {
+        setInstalledContexts(files)
+        setInstalledSources(installed)
+        setLicences(sources)
+      })
+      .catch(() => undefined)
+  }, [section])
 
   /**
    * What to push: only the boxes the user has actually changed.
@@ -206,10 +228,25 @@ export function SettingsScreen() {
   const dirty = settings.fields.some((field) => touched[field.key])
   const pinned = new Set(settings.pinned)
   const groups = groupFields(settings.fields)
+  const modelGroups = groups.filter(([title]) => ["Models", "API keys", "Fallback"].includes(title))
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
-      {groups.map(([title, fields], index) => (
+      <nav className="flex gap-2 border-b border-void-800 pb-2" aria-label="Settings sections">
+        {(["models", "context", "api"] as const).map((name) => (
+          <NavLink
+            key={name}
+            to={`/settings/${name}`}
+            className={({ isActive }) => cn(
+              "rounded-md px-3 py-1.5 text-sm capitalize",
+              isActive ? "bg-void-800 text-parchment" : "text-parchment/60 hover:text-parchment",
+            )}
+          >
+            {name}
+          </NavLink>
+        ))}
+      </nav>
+      {section === "models" && modelGroups.map(([title, fields], index) => (
         <Card key={title}>
           <CardHeader>
             <CardTitle>{title}</CardTitle>
@@ -237,7 +274,7 @@ export function SettingsScreen() {
               />
             ))}
 
-            {index === groups.length - 1 && (
+            {index === modelGroups.length - 1 && (
               <>
                 {saveError != null && <ErrorNotice error={saveError} compact />}
 
@@ -268,6 +305,7 @@ export function SettingsScreen() {
         </Card>
       ))}
 
+      {section === "models" && <>
       {/* What the next run will actually do, resolved by the backend through the same merge the
           service uses. It cannot be derived from the boxes above: a provider chosen without a
           key falls back to Ollama, and a pinned field overrides its box whatever the box says. */}
@@ -301,8 +339,9 @@ export function SettingsScreen() {
           </dl>
         </CardContent>
       </Card>
+      </>}
 
-      <Card>
+      {section === "api" && <Card>
         <CardHeader>
           <CardTitle>Application</CardTitle>
           <CardDescription>Runtime version reported by the backend.</CardDescription>
@@ -310,26 +349,51 @@ export function SettingsScreen() {
         <CardContent>
           <code className="text-sm text-parchment/90">v{settings.version}</code>
         </CardContent>
-      </Card>
+      </Card>}
 
-      <ContextInstallCard
+      {section === "context" && <>
+        <InstalledContexts files={installedContexts} licences={licences} installedSources={installedSources} />
+        <ContextInstallCard
         archive={contextArchive}
         provenance={provenance}
+        provenanceText={provenanceText}
+        contextUrl={contextUrl}
+        previewingProvenance={previewingProvenance}
         installing={installingContext}
         message={contextMessage}
         error={contextError}
         onArchive={setContextArchive}
         onProvenance={setProvenance}
+        onProvenanceText={setProvenanceText}
+        onUrl={setContextUrl}
+        onPreview={async () => {
+          setPreviewingProvenance(true)
+          setContextError(null)
+          try { setProvenanceText((await api.previewContextProvenance(contextUrl)).provenance) }
+          catch (e) { setContextError(e) }
+          finally { setPreviewingProvenance(false) }
+        }}
         onInstall={async () => {
-          if (!contextArchive || !provenance) return
+          if (!contextUrl.trim() && (!contextArchive || !provenance)) return
+          if (contextUrl.trim() && !provenanceText.trim()) return
           setInstallingContext(true)
           setContextError(null)
           setContextMessage(null)
           try {
-            const result = await api.installContext(contextArchive, provenance)
+            const result = contextUrl.trim()
+              ? await api.installContextUrl(contextUrl.trim(), provenanceText)
+              : await api.installContext(contextArchive!, provenance!)
             setContextMessage(`Installed: ${result.installed.join(", ")}`)
             setContextArchive(null)
             setProvenance(null)
+            setContextUrl("")
+            setProvenanceText("")
+            const [files, sources] = await Promise.all([
+              api.classContextFiles(),
+              api.licensing(),
+            ])
+            setInstalledContexts(files)
+            setLicences(sources)
           } catch (e) {
             setContextError(e)
           } finally {
@@ -337,21 +401,28 @@ export function SettingsScreen() {
           }
         }}
       />
-      <ApiBaseCard />
+      </>}
+      {section === "api" && <ApiBaseCard />}
     </div>
   )
 }
 
 function ContextInstallCard({
-  archive, provenance, installing, message, error, onArchive, onProvenance, onInstall,
+  archive, provenance, provenanceText, contextUrl, previewingProvenance, installing, message, error, onArchive, onProvenance, onProvenanceText, onUrl, onPreview, onInstall,
 }: {
   archive: File | null
   provenance: File | null
+  provenanceText: string
+  contextUrl: string
+  previewingProvenance: boolean
   installing: boolean
   message: string | null
   error: unknown
   onArchive: (file: File | null) => void
   onProvenance: (file: File | null) => void
+  onProvenanceText: (text: string) => void
+  onUrl: (url: string) => void
+  onPreview: () => void
   onInstall: () => void
 }) {
   const [dragTarget, setDragTarget] = useState<"archive" | "provenance" | null>(null)
@@ -373,11 +444,19 @@ function ContextInstallCard({
       <CardHeader>
         <CardTitle>Install context</CardTitle>
         <CardDescription>
-          Upload a ZIP containing context directories and a matching PROVENANCE.md. Files stay
-          on this local API; archives are validated and never fetched from a URL.
+          Upload a ZIP containing context directories and a matching PROVENANCE.md, or install a
+          generic HTTPS archive. The provenance preview is editable before installation.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        <div className="space-y-2">
+          <label className="text-sm text-parchment/80">HTTPS repository/archive URL</label>
+          <input className="w-full rounded-md border border-void-700 bg-void-950 p-2" value={contextUrl} onChange={(event) => onUrl(event.target.value)} placeholder="https://example.com/context.tar.gz" />
+          <Button variant="outline" onClick={onPreview} disabled={!contextUrl.trim() || previewingProvenance || installing}>
+            {previewingProvenance ? "Generating provenance…" : "Generate provenance"}
+          </Button>
+        </div>
+        <textarea className="min-h-36 w-full rounded-md border border-void-700 bg-void-950 p-2 text-sm" value={provenanceText} onChange={(event) => onProvenanceText(event.target.value)} placeholder="Generated provenance preview appears here; edit it before installing." />
         <div className="grid gap-4 sm:grid-cols-2">
           <DropZone
             label="Context ZIP"
@@ -393,6 +472,7 @@ function ContextInstallCard({
           <DropZone
             label="PROVENANCE.md"
             hint="Drop the provenance file here"
+            help={<ProvenancePopover />}
             file={provenance}
             active={dragTarget === "provenance"}
             onDragEnter={() => setDragTarget("provenance")}
@@ -404,7 +484,7 @@ function ContextInstallCard({
         </div>
         {error != null && <ErrorNotice error={error} compact />}
         {message && <p className="text-sm text-verdant-400">{message}</p>}
-        <Button onClick={onInstall} disabled={!archive || !provenance || installing}>
+        <Button onClick={onInstall} disabled={(!archive || !provenance) && (!contextUrl.trim() || !provenanceText.trim()) || installing}>
           {installing ? "Installing…" : "Install context"}
         </Button>
       </CardContent>
@@ -413,10 +493,11 @@ function ContextInstallCard({
 }
 
 function DropZone({
-  label, hint, file, active, onDragEnter, onDragLeave, onDrop, onChange, accept,
+  label, hint, help, file, active, onDragEnter, onDragLeave, onDrop, onChange, accept,
 }: {
   label: string
   hint: string
+  help?: React.ReactNode
   file: File | null
   active: boolean
   onDragEnter: () => void
@@ -447,6 +528,7 @@ function DropZone({
       />
       <UploadCloud className={cn("mb-4 h-14 w-14 text-arcane-400 transition-transform", active && "scale-110")} strokeWidth={1.7} />
       <span className="text-sm font-medium text-parchment">{file ? file.name : label}</span>
+      {help}
       <span className="mt-1 text-xs text-parchment/55">{file ? "Click to replace" : hint}</span>
     </label>
   )

@@ -7,7 +7,10 @@ import type {
   CharacterEntry,
   CharacterImport,
   CharacterParse,
+  ContextAction,
   ContextInstall,
+  InstalledContext,
+  ContextProvenance,
   ClassContext,
   ClassContextFile,
   Conversation,
@@ -37,11 +40,13 @@ import type {
  */
 export class ApiError extends Error {
   readonly status: number
+  readonly providerError: string | null
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, providerError: string | null = null) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.providerError = providerError
   }
 
   /** A 4xx that retrying cannot fix, so the UI should say so rather than offer a retry. */
@@ -72,28 +77,35 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   if (!response.ok) {
-    throw new ApiError(response.status, await detail(response))
+    const parsed = await errorDetails(response)
+    throw new ApiError(response.status, parsed.message, parsed.providerError)
   }
   // 204 and friends carry no body.
   if (response.status === 204) return undefined as T
   return (await response.json()) as T
 }
 
-/** FastAPI puts the message in `detail`; fall back to the raw text if it does not. */
-async function detail(response: Response): Promise<string> {
+/** FastAPI puts the message in `detail`; preserve the raw provider error separately. */
+async function errorDetails(response: Response): Promise<{ message: string; providerError: string | null }> {
   const body = await response.text()
   try {
     const parsed = JSON.parse(body)
     const value = parsed?.detail ?? parsed
-    if (typeof value === 'string') return value
+    if (typeof value === 'string') return { message: value, providerError: null }
     // A validation error is a list of locations and messages; join the messages, since
     // that is the only part a user can act on.
     if (Array.isArray(value)) {
-      return value.map((item) => item?.msg ?? JSON.stringify(item)).join('; ')
+      return { message: value.map((item) => item?.msg ?? JSON.stringify(item)).join('; '), providerError: null }
     }
-    return JSON.stringify(value)
+    if (value && typeof value === 'object') {
+      return {
+        message: typeof value.message === 'string' ? value.message : JSON.stringify(value),
+        providerError: typeof value.provider_error === 'string' ? value.provider_error : null,
+      }
+    }
+    return { message: JSON.stringify(value), providerError: null }
   } catch {
-    return body || `Request failed with ${response.status}`
+    return { message: body || `Request failed with ${response.status}`, providerError: null }
   }
 }
 
@@ -406,12 +418,27 @@ export const api = {
   saveSettings: (patch: SettingsPatch) =>
     request<Settings>('/api/settings', { method: 'PUT', body: JSON.stringify(patch) }),
 
+  previewContextProvenance: (url: string) =>
+    request<ContextProvenance>('/api/context/provenance-preview', {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    }),
+  installContextUrl: (url: string, provenance: string) =>
+    request<ContextInstall>('/api/context/install-url', {
+      method: 'POST',
+      body: JSON.stringify({ url, provenance }),
+    }),
   installContext: (archive: File, provenance: File) => {
     const body = new FormData()
     body.append('archive', archive)
     body.append('provenance', provenance)
     return request<ContextInstall>('/api/context/install', { method: 'POST', body })
   },
+  installedContexts: () => request<InstalledContext[]>('/api/context/installed'),
+  deleteContext: (source: string) =>
+    request<ContextAction>(`/api/context/${encodeURIComponent(source)}`, { method: 'DELETE' }),
+  updateSrd: () =>
+    request<ContextAction>('/api/context/srd/update', { method: 'POST' }),
 
   rate: (
     id: string,

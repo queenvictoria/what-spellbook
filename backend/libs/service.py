@@ -12,10 +12,12 @@ returned value.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
 import time
+import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -33,6 +35,27 @@ from . import (
     spellstats,
     spells,
 )
+
+
+def _diagnostic_preview(value: object) -> object:
+    """Keep prompt diagnostics useful without logging complete rules or user context."""
+    if isinstance(value, str):
+        return {"preview": value[:100], "length": len(value)}
+    if isinstance(value, dict):
+        return {str(key): _diagnostic_preview(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_diagnostic_preview(item) for item in value]
+    return value
+
+
+def _log_rules_diagnostic(event: str, **details: object) -> None:
+    # Keep identifiers and model metadata directly searchable; only prompt/context payloads
+    # need truncating because they contain the full rules text and user-provided material.
+    logged = dict(details)
+    for key in ("context", "prompt"):
+        if key in logged:
+            logged[key] = _diagnostic_preview(logged[key])
+    logging.info(json.dumps({"event": event, **logged}, ensure_ascii=False))
 
 
 @dataclass
@@ -156,6 +179,7 @@ class Answer:
     # ``field`` because a dataclass attribute called ``field`` shadows the ``field()``
     # helper inside the class body, which breaks the next default_factory.
     field_name: str | None = None
+    model_notice: str | None = None
     citations: list[str] = field(default_factory=list)
     from_cache: bool = False
     # The documents this answer was given, by name, in the order they were attached. A
@@ -703,6 +727,27 @@ class SpellbookService:
         answer.thread_id = self._record("character", question, answer, thread_id=thread_id)
         return answer
 
+    def model_notice(self) -> str | None:
+        """Explain when the effective reasoning model differs from the browser choice."""
+        provider_name, model_name = config.select_model(self.model_env)
+        launch = config._launch_env()
+        pinned = any(config._clean(launch.get(name)) for name in ("LLM_PROVIDER", "LLM_MODEL"))
+        requested_provider = config.provider(self.model_env, "LLM_PROVIDER")
+        requested_model = config._clean(self.model_env.get("LLM_MODEL"))
+        if pinned:
+            return (
+                f"Using {provider_name} / {model_name}; a server launch setting overrides "
+                "the browser setting."
+            )
+        if requested_provider in {"openrouter", "claude"} and provider_name == "ollama":
+            return (
+                f"Using Ollama / {model_name}; the requested remote provider was unavailable, "
+                "usually because its API key is missing or unusable."
+            )
+        if requested_model and requested_model != model_name:
+            return f"Using {provider_name} / {model_name} instead of the requested model."
+        return None
+
     def ask_rules(self, question: str, progress=None, *,
                   thread_id: str | None = None, on_token=None) -> Answer:
         """Answer a rules question from the 2024 SRD: ``/? <question>``.
@@ -733,6 +778,7 @@ class SpellbookService:
         if not question.strip():
             raise ValueError("Please provide a rules question.")
 
+        request_id = uuid.uuid4().hex
         thread = self._thread("rules", question, thread_id)
         history = conversations.history_block(thread.turns) if thread else ""
 
@@ -756,15 +802,33 @@ class SpellbookService:
                 retrieved = rules.gather_from_index(self.db, question)
                 source = "rules-inferred"
 
+        context = {
+            "retrieved_rules_text": retrieved["text"],
+            "character_context": self.rule_context,
+            "conversation_history": history,
+        }
         if retrieved["from_cache"] and (cached := rules.load_cached(question, self.cache_dir)):
             answer = Answer(question=question, answer=cached["answer"],
                             source=cached.get("answer_source") or source,
+                            model_notice=self.model_notice(),
                             # The re-anchored url from `gather`, not the stored one: an entry
                             # written before citations carried anchors holds the bare file,
                             # and the UI turns that path into a link - so a cached answer
                             # would open the rulebook at the top while a fresh one opened the
                             # rule.
                             citations=[retrieved["url"]], from_cache=True)
+            _log_rules_diagnostic(
+                "rules_llm_cache_hit",
+                request_id=request_id,
+                question=question,
+                source=answer.source,
+                context=context,
+                prompt=None,
+                model=None,
+                provider=None,
+                temperature=None,
+                response=answer.answer,
+            )
             answer.thread_id = self._record("rules", question, answer, thread_id=thread_id)
             return answer
 
@@ -776,12 +840,43 @@ class SpellbookService:
             history=history,
         )
         emit("Cogitating")
-        answer = self._invoke(prompt, on_token)
+        temperature = getattr(self.llm, "temperature", None)
+        _log_rules_diagnostic(
+            "rules_llm_request",
+            request_id=request_id,
+            question=question,
+            source=source,
+            context=context,
+            prompt=prompt,
+            model=llm.model_name(self.llm),
+            provider=llm.client_provider(self.llm),
+            temperature=temperature,
+            temperature_source=(
+                "provider default (not set by the client)"
+                if temperature is None
+                else "client configuration"
+            ),
+        )
+        try:
+            answer = self._invoke(prompt, on_token)
+        except Exception as error:
+            _log_rules_diagnostic(
+                "rules_llm_failure",
+                request_id=request_id,
+                error_type=type(error).__name__,
+                error=str(error),
+            )
+            raise
+        _log_rules_diagnostic(
+            "rules_llm_response",
+            request_id=request_id,
+            response=answer,
+        )
         rules.save_cached(question, answer, passages=retrieved["passages"],
                           url=retrieved["url"], answer_source=source,
                           cache_dir=self.cache_dir)
         result = Answer(question=question, answer=answer, source=source,
-                        citations=[retrieved["url"]])
+                        model_notice=self.model_notice(), citations=[retrieved["url"]])
         result.thread_id = self._record("rules", question, result, thread_id=thread_id)
         return result
 

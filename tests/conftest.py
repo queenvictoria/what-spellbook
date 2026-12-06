@@ -1,4 +1,4 @@
-"""Shared fixtures for the what-spellbook test suite."""
+"""Shared fixtures for the what-loadout test suite."""
 
 import sys
 from pathlib import Path
@@ -15,7 +15,6 @@ if str(_ROOT) not in sys.path:
 from backend.libs import cache, characters, config, service  # noqa: E402
 from backend.cli import progress as progress_mod  # noqa: E402
 from backend.cli.shell import SpellbookShell  # noqa: E402
-
 
 
 class FakeDoc:
@@ -45,30 +44,81 @@ class FakeDB:
     """
 
     CATALOGUE = [
-        {"filename": "Acid Splash.md", "spell_name": "Acid Splash", "level": 0,
-         "ritual": False, "is_spell": True, "doc_type": "spell",
-         "school": "Evocation", "classes": "Sorcerer"},
-        {"filename": "Fire Bolt.md", "spell_name": "Fire Bolt", "level": 0,
-         "ritual": False, "is_spell": True, "doc_type": "spell",
-         "school": "Evocation", "classes": "Sorcerer"},
-        {"filename": "Detect Magic.md", "spell_name": "Detect Magic", "level": 1,
-         "ritual": True, "is_spell": True, "doc_type": "spell",
-         "school": "Divination", "classes": "Wizard"},
-        {"filename": "Fireball.md", "spell_name": "Fireball", "level": 3,
-         "ritual": False, "is_spell": True, "doc_type": "spell",
-         "school": "Evocation", "classes": "Wizard"},
-        {"filename": "Misty Step.md", "spell_name": "Misty Step", "level": 2,
-         "ritual": False, "is_spell": True, "doc_type": "spell",
-         "school": "Conjuration", "classes": "Sorcerer"},
-        {"filename": "Armblade.md", "spell_name": "Armblade", "level": -1,
-         "ritual": False, "is_spell": False, "doc_type": "item",
-         "school": "", "classes": ""},
+        {
+            "filename": "Acid Splash.md",
+            "spell_name": "Acid Splash",
+            "level": 0,
+            "ritual": False,
+            "is_spell": True,
+            "doc_type": "spell",
+            "school": "Evocation",
+            "classes": "Sorcerer",
+        },
+        {
+            "filename": "Fire Bolt.md",
+            "spell_name": "Fire Bolt",
+            "level": 0,
+            "ritual": False,
+            "is_spell": True,
+            "doc_type": "spell",
+            "school": "Evocation",
+            "classes": "Sorcerer",
+        },
+        {
+            "filename": "Detect Magic.md",
+            "spell_name": "Detect Magic",
+            "level": 1,
+            "ritual": True,
+            "is_spell": True,
+            "doc_type": "spell",
+            "school": "Divination",
+            "classes": "Wizard",
+        },
+        {
+            "filename": "Fireball.md",
+            "spell_name": "Fireball",
+            "level": 3,
+            "ritual": False,
+            "is_spell": True,
+            "doc_type": "spell",
+            "school": "Evocation",
+            "classes": "Wizard",
+        },
+        {
+            "filename": "Misty Step.md",
+            "spell_name": "Misty Step",
+            "level": 2,
+            "ritual": False,
+            "is_spell": True,
+            "doc_type": "spell",
+            "school": "Conjuration",
+            "classes": "Sorcerer",
+        },
+        {
+            "filename": "Armblade.md",
+            "spell_name": "Armblade",
+            "level": -1,
+            "ritual": False,
+            "is_spell": False,
+            "doc_type": "item",
+            "school": "",
+            "classes": "",
+        },
         # An SRD row, so the doc-type filter is exercised against a real shape rather than
         # only against spells. It shares the collection with the spells and carries the same
         # keys, which is what makes a filter that forgot ``doc_type`` return it by mistake.
-        {"filename": "playing-the-game", "spell_name": "Cover", "level": 0,
-         "ritual": False, "is_spell": False, "doc_type": "srd",
-         "school": "", "classes": "", "document": "playing-the-game", "slug": "cover"},
+        {
+            "filename": "playing-the-game",
+            "spell_name": "Cover",
+            "level": 0,
+            "ritual": False,
+            "is_spell": False,
+            "doc_type": "srd",
+            "school": "",
+            "classes": "",
+            "document": "playing-the-game",
+            "slug": "cover",
+        },
     ]
 
     def __init__(self, docs=None):
@@ -96,9 +146,13 @@ class FakeDB:
                         return False
                     if op == "$in" and actual not in operand:
                         return False
-                    if op == "$lte" and not (isinstance(actual, int) and actual <= operand):
+                    if op == "$lte" and not (
+                        isinstance(actual, int) and actual <= operand
+                    ):
                         return False
-                    if op == "$gt" and not (isinstance(actual, int) and actual > operand):
+                    if op == "$gt" and not (
+                        isinstance(actual, int) and actual > operand
+                    ):
                         return False
             elif row.get(key) != expected:
                 return False
@@ -173,7 +227,7 @@ def character_dir(tmp_path, monkeypatch):
     return tmp_path
 
 
-BOOKS_ANSWER = '''### Book 1: "Ambush and Control"
+BOOKS_ANSWER = """### Book 1: "Ambush and Control"
 
 **Cantrips:**
 1. **Light** - illuminates the bridge.
@@ -194,7 +248,7 @@ BOOKS_ANSWER = '''### Book 1: "Ambush and Control"
 
 **Rituals:**
 1. **Alarm** - watches the camp.
-'''
+"""
 
 
 @pytest.fixture

@@ -536,6 +536,11 @@ export function RulesScreen() {
                       />
                     )}
                     {loading && <StreamingPreview text={askStages.output} />}
+                    {answer?.model_notice && (
+                      <p className="rounded-md border border-red-400/50 bg-red-500/10 p-2 text-xs text-red-200">
+                        {answer.model_notice}
+                      </p>
+                    )}
                     {answer && (
                       <Markdown text={answer.answer} className="prose-spell" />
                     )}

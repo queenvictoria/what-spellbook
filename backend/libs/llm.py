@@ -128,8 +128,9 @@ def explain_failure(error, *, model: str | None = None, purpose: str = "the mode
         return (
             f"{config.provider_label(provider)} rejected the API key, so {named} could not "
             f"run. "
-            f"Check {key_env} on the Settings tab - it must be the whole key, pasted from the "
-            f"provider, not the masked preview this app shows. Then retry."
+            f"Check {key_env} on the "
+            f"<a href=\"/settings/models\">Settings → Models</a> page - it must be the whole "
+            f"key, pasted from the provider, not the masked preview this app shows. Then retry."
         )
     if not local and names_connection_failure(error):
         # A remote provider is not something the user can start, so the advice is about the
@@ -148,12 +149,13 @@ def explain_failure(error, *, model: str | None = None, purpose: str = "the mode
     return f"Could not reach {purpose}: {error}"
 
 
-def build_llm(env=None):
+def build_llm(env=None, *, temperature: float | None = None):
     """Build the reasoning client chosen by ``config.select_model()``.
 
     One ``LLM_MODEL`` setting covers both backends; see ``select_model`` for how the
     name decides which one. A failure to construct the OpenRouter client (bad key,
     missing dependency) drops back to Ollama rather than aborting the session.
+    ``temperature`` overrides the provider's configured default when supplied.
 
     ``env`` is the effective environment to read. The API passes the merged
     environment - the environment overlaid with whatever the browser sent - while the CLI
@@ -161,7 +163,9 @@ def build_llm(env=None):
     what ``select_model`` already takes, so the two surfaces cannot disagree about precedence
     by each doing their own merge.
     """
-    return _build(config.select_model(env), label="LLM", env=env)
+    return _build(
+        config.select_model(env), label="LLM", env=env, temperature=temperature,
+    )
 
 
 def build_fast_llm(env=None):
@@ -180,7 +184,7 @@ def build_fast_llm(env=None):
 
 
 def _build(selection: tuple[str, str], *, label: str, max_tokens: int | None = None,
-           env=None):
+           env=None, temperature: float | None = None):
     """Construct one client from a resolved ``(provider, model)`` pair.
 
     Shared by both builders so the two cannot disagree about how a provider is reached -
@@ -207,7 +211,7 @@ def _build(selection: tuple[str, str], *, label: str, max_tokens: int | None = N
                 model=model,
                 api_key=_usable_key(provider, source),
                 base_url=config.OPENROUTER_BASE_URL,
-                temperature=0.3,
+                temperature=0.3 if temperature is None else temperature,
                 max_retries=2,
                 timeout=180,
                 **({"max_tokens": max_tokens} if max_tokens else {}),
@@ -215,7 +219,7 @@ def _build(selection: tuple[str, str], *, label: str, max_tokens: int | None = N
             logging.info(f"{label} provider: OpenRouter ({model})")
             return llm
         except Exception as e:
-            return _local_fallback(label, model, source, e)
+            return _local_fallback(label, model, source, e, temperature=temperature)
 
     if provider == "claude":
         try:
@@ -224,7 +228,7 @@ def _build(selection: tuple[str, str], *, label: str, max_tokens: int | None = N
             llm = ChatAnthropic(
                 model=model,
                 api_key=_usable_key(provider, source),
-                temperature=0.3,
+                temperature=0.3 if temperature is None else temperature,
                 max_retries=2,
                 default_request_timeout=180,
                 # `max_tokens` is *required* by the Anthropic API rather than optional, so the
@@ -236,11 +240,16 @@ def _build(selection: tuple[str, str], *, label: str, max_tokens: int | None = N
             logging.info(f"{label} provider: Claude ({model})")
             return llm
         except Exception as e:
-            return _local_fallback(label, model, source, e)
+            return _local_fallback(label, model, source, e, temperature=temperature)
 
     # `model` is already the resolved Ollama name, including any LLM_MODEL override.
     logging.info(f"{label} provider: Ollama ({model})")
-    return OllamaLLM(model=model, **({"num_predict": max_tokens} if max_tokens else {}))
+    options = {}
+    if max_tokens:
+        options["num_predict"] = max_tokens
+    if temperature is not None:
+        options["temperature"] = temperature
+    return OllamaLLM(model=model, **options)
 
 
 def _usable_key(provider: str, source) -> str:
@@ -260,7 +269,8 @@ def _usable_key(provider: str, source) -> str:
     return value
 
 
-def _local_fallback(label: str, model: str, source, error):
+def _local_fallback(label: str, model: str, source, error, *,
+                    temperature: float | None = None):
     """Hand back the local client after a remote one could not be constructed.
 
     The fallback must be the *Ollama* default and not the requested remote id, which no local
@@ -275,7 +285,8 @@ def _local_fallback(label: str, model: str, source, error):
     )
     fallback = config._clean(source.get("OLLAMA_MODEL")) or config.OLLAMA_MODEL
     logging.info(f"{label} provider: Ollama ({fallback})")
-    return OllamaLLM(model=fallback)
+    options = {"temperature": temperature} if temperature is not None else {}
+    return OllamaLLM(model=fallback, **options)
 
 
 def extract_text(response) -> str:
@@ -323,6 +334,11 @@ class EmptyCompletion(RuntimeError):
 
 class LLMUnavailable(RuntimeError):
     """Raised when the backend call itself fails (network, auth, transport)."""
+
+    def __init__(self, message: str, *, provider_error: str | None = None, local: bool = True):
+        super().__init__(message)
+        self.provider_error = provider_error
+        self.local = local
 
 
 class EmbeddingUnavailable(LLMUnavailable):
@@ -383,19 +399,23 @@ def invoke(llm, prompt: str, *, on_token=None) -> str:
         try:
             text = extract_text(llm.invoke(prompt))
         except Exception as e:
+            local = is_local(llm)
             raise LLMUnavailable(
                 explain_failure(e, model=model_name(llm), purpose="the model",
-                                local=is_local(llm),
-                                provider=client_provider(llm))
+                                local=local, provider=client_provider(llm)),
+                provider_error=str(e) if not local and names_auth_failure(e) else None,
+                local=local,
             ) from e
     else:
         try:
             chunks = iter(llm.stream(prompt))
         except Exception as e:
+            local = is_local(llm)
             raise LLMUnavailable(
                 explain_failure(e, model=model_name(llm), purpose="the model",
-                                local=is_local(llm),
-                                provider=client_provider(llm))
+                                local=local, provider=client_provider(llm)),
+                provider_error=str(e) if not local and names_auth_failure(e) else None,
+                local=local,
             ) from e
 
         parts = []
@@ -405,10 +425,12 @@ def invoke(llm, prompt: str, *, on_token=None) -> str:
             except StopIteration:
                 break
             except Exception as e:
+                local = is_local(llm)
                 raise LLMUnavailable(
                     explain_failure(e, model=model_name(llm), purpose="the model",
-                                    local=is_local(llm),
-                                    provider=client_provider(llm))
+                                    local=local, provider=client_provider(llm)),
+                    provider_error=str(e) if not local and names_auth_failure(e) else None,
+                    local=local,
                 ) from e
             piece = extract_text(chunk)
             if piece:

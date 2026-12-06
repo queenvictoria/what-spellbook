@@ -23,7 +23,7 @@ from .shell import SpellbookShell
 def parse_args(argv=None):
     """Parse CLI flags for choosing the character sheet."""
     parser = argparse.ArgumentParser(
-        prog="what-spellbook",
+        prog="what-loadout",
         description="Tome Warlock spellbook generator.",
     )
     parser.add_argument(

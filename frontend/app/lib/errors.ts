@@ -5,6 +5,7 @@ export type Failure = {
   title: string
   message: string
   retryable: boolean
+  providerError?: string | null
 }
 
 /**
@@ -26,7 +27,7 @@ export function describeFailure(error: unknown): Failure {
       return { title: 'The API is not running', message: error.message, retryable: true }
     }
     if (error.status === 503) {
-      return { title: 'The model is unavailable', message: error.message, retryable: true }
+      return { title: 'The model is unavailable', message: error.message, retryable: true, providerError: error.providerError }
     }
     if (error.status === 502) {
       return { title: 'The model returned nothing', message: error.message, retryable: true }

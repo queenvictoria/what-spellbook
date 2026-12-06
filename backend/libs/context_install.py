@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import io
 import shutil
+import tarfile
 import tempfile
+import urllib.parse
+import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
 
@@ -24,6 +28,29 @@ def _safe_member(name: str) -> tuple[str, ...]:
     return path.parts
 
 
+def _archive_bytes(archive: bytes) -> list[tuple[str, bytes]]:
+    """Read ZIP or tar archives into validated member bytes."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(archive)) as package:
+            return [(member.filename, package.read(member)) for member in package.infolist() if not member.is_dir()]
+    except zipfile.BadZipFile:
+        pass
+    try:
+        with tarfile.open(fileobj=io.BytesIO(archive), mode="r:*") as package:
+            result = []
+            for member in package.getmembers():
+                if member.isdir():
+                    continue
+                if not member.isfile():
+                    raise ContextInstallError("The archive contains a symbolic link or special file.")
+                extracted = package.extractfile(member)
+                if extracted is not None:
+                    result.append((member.name, extracted.read()))
+            return result
+    except (tarfile.TarError, EOFError) as exc:
+        raise ContextInstallError("The context archive is not a valid ZIP or tar archive.") from exc
+
+
 def install(archive: bytes, provenance: bytes, context_dir: Path) -> list[str]:
     """Install a zip of context directories and a required provenance document.
 
@@ -40,30 +67,24 @@ def install(archive: bytes, provenance: bytes, context_dir: Path) -> list[str]:
     with tempfile.TemporaryDirectory(prefix="context-install-", dir=context_dir.parent) as raw:
         staging = Path(raw) / "contents"
         staging.mkdir()
-        try:
-            with zipfile.ZipFile(__import__("io").BytesIO(archive)) as package:
-                members = package.infolist()
-                if not members:
-                    raise ContextInstallError("The context archive is empty.")
-                top_levels: set[str] = set()
-                total_uncompressed = 0
-                for member in members:
-                    parts = _safe_member(member.filename)
-                    top_levels.add(parts[0])
-                    total_uncompressed += member.file_size
-                    if total_uncompressed > MAX_ARCHIVE_BYTES:
-                        raise ContextInstallError("The unpacked context is too large.")
-                    if member.is_dir():
-                        continue
-                    if len(parts) == 1:
-                        raise ContextInstallError("The archive must contain context directories, not loose files.")
-                    if member.external_attr >> 16 & 0o170000 == 0o120000:
-                        raise ContextInstallError("The archive contains a symbolic link.")
-                if not top_levels:
-                    raise ContextInstallError("The context archive contains no directories.")
-                package.extractall(staging)
-        except zipfile.BadZipFile as exc:
-            raise ContextInstallError("The context archive is not a valid ZIP file.") from exc
+        members = _archive_bytes(archive)
+        if not members:
+            raise ContextInstallError("The context archive is empty.")
+        top_levels: set[str] = set()
+        total_uncompressed = 0
+        for filename, content in members:
+            parts = _safe_member(filename)
+            top_levels.add(parts[0])
+            total_uncompressed += len(content)
+            if total_uncompressed > MAX_ARCHIVE_BYTES:
+                raise ContextInstallError("The unpacked context is too large.")
+            if len(parts) == 1:
+                raise ContextInstallError("The archive must contain context directories, not loose files.")
+            destination = staging.joinpath(*parts)
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_bytes(content)
+        if not top_levels:
+            raise ContextInstallError("The context archive contains no directories.")
 
         installed = sorted(top_levels)
         for name in installed:
@@ -80,6 +101,12 @@ def install(archive: bytes, provenance: bytes, context_dir: Path) -> list[str]:
                 else:
                     destination.unlink()
             shutil.move(str(source), str(destination))
-        destination = context_dir / "PROVENANCE.md"
-        destination.write_bytes(provenance)
+        # Keep attribution beside the context it describes. A shared root file would be
+        # overwritten by the next installation and could then misdescribe an earlier source.
+        for name in installed:
+            if name == "srd":
+                destination = context_dir / name / "PROVENANCE.md"
+            else:
+                destination = context_dir / f"{name}.PROVENANCE.md"
+            destination.write_bytes(provenance)
     return installed

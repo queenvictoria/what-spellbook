@@ -50,6 +50,7 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.responses import PlainTextResponse
 
 from backend.libs import cache as cache_store
 from backend.libs import (
@@ -57,6 +58,7 @@ from backend.libs import (
     characters,
     config,
     context_install,
+    context_manager,
     indexing,
     ionas,
     licensing,
@@ -133,7 +135,14 @@ def _model_failure(error) -> HTTPException:
     mapped = _status_for(error)
     if mapped is None:
         raise error
-    return _error(*mapped)
+    status, message = mapped
+    provider_error = getattr(error, "provider_error", None)
+    if provider_error:
+        return HTTPException(
+            status_code=status,
+            detail={"message": message, "provider_error": provider_error},
+        )
+    return _error(status, message)
 
 
 def _run_id(directory) -> str:
@@ -175,8 +184,9 @@ def _resolve_run(svc, reference: str) -> str:
     return reference
 
 
-def create_app(*, vector_db=None, backend=None, character_name=None,
-               cache_dir=None) -> FastAPI:
+def create_app(
+    *, vector_db=None, backend=None, character_name=None, cache_dir=None
+) -> FastAPI:
     """Build the app, optionally around an injected index and model.
 
     Injection is what makes this testable: a test passes a fake index and a fake model
@@ -184,7 +194,7 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
     OpenRouter. Without it every test would need the live index.
     """
     app = FastAPI(
-        title="what-spellbook API",
+        title="What Loadout API",
         version=config.APP_VERSION,
         description=(
             "Spell recommendations and character lookups for a D&D 5.5e (2024) Warlock. "
@@ -208,7 +218,9 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
         "db": vector_db,
         "backend": backend,
         "character_name": character_name,
-        "cache_dir": Path(cache_dir) if cache_dir is not None else config.CACHE_DIR_PATH,
+        "cache_dir": (
+            Path(cache_dir) if cache_dir is not None else config.CACHE_DIR_PATH
+        ),
         "services": {},
         # What the browser last pushed, held **in memory for the life of the process**. The
         # server writes no settings file: the key is a credential, and a copy of it on disk is
@@ -245,7 +257,10 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
             except characters.CharacterNotFound as e:
                 raise _error(404, str(e))
             state["services"][key] = service.SpellbookService(
-                get_db(), sheet, backend=state["backend"], cache_dir=state["cache_dir"],
+                get_db(),
+                sheet,
+                backend=state["backend"],
+                cache_dir=state["cache_dir"],
                 overrides=state["overrides"],
             )
         return state["services"][key]
@@ -262,13 +277,18 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
         except HTTPException:
             name, model = None, None
         return schemas.HealthSchema(
-            status="ok", character=name, model=model,
-            index_version=config.INDEX_VERSION, cache_dir=str(state["cache_dir"]),
+            status="ok",
+            character=name,
+            model=model,
+            index_version=config.INDEX_VERSION,
+            cache_dir=str(state["cache_dir"]),
         )
 
     # --- character ---
 
-    @app.get("/api/character", response_model=schemas.CharacterSchema, tags=["character"])
+    @app.get(
+        "/api/character", response_model=schemas.CharacterSchema, tags=["character"]
+    )
     def get_character(name: str | None = Query(default=None)):
         """The loaded sheet, for the character screen."""
         svc = service_for(name)
@@ -282,8 +302,11 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
             text=svc.character_text,
         )
 
-    @app.get("/api/characters", response_model=list[schemas.CharacterEntrySchema],
-             tags=["character"])
+    @app.get(
+        "/api/characters",
+        response_model=list[schemas.CharacterEntrySchema],
+        tags=["character"],
+    )
     def list_characters():
         """Sheets available on disk, for a character picker.
 
@@ -301,20 +324,31 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
             try:
                 data = characters.load_character_data(path.stem)
             except characters.CharacterNotFound:
-                entries.append(schemas.CharacterEntrySchema(id=path.stem, name=path.stem))
+                entries.append(
+                    schemas.CharacterEntrySchema(id=path.stem, name=path.stem)
+                )
             else:
-                entries.append(schemas.CharacterEntrySchema(
-                    id=path.stem, name=characters.character_name(data) or path.stem,
-                ))
+                entries.append(
+                    schemas.CharacterEntrySchema(
+                        id=path.stem,
+                        name=characters.character_name(data) or path.stem,
+                    )
+                )
         return entries
 
-    @app.post("/api/characters", response_model=schemas.CharacterEntrySchema,
-              status_code=201, tags=["character"])
+    @app.post(
+        "/api/characters",
+        response_model=schemas.CharacterEntrySchema,
+        status_code=201,
+        tags=["character"],
+    )
     def import_character(request: schemas.CharacterImportRequest):
         """Validate and save a YAML sheet in the user's character directory."""
         try:
             stem, data = characters.import_character(
-                request.filename, request.content, overwrite=request.overwrite,
+                request.filename,
+                request.content,
+                overwrite=request.overwrite,
             )
         except characters.CharacterAlreadyExists as e:
             raise _error(409, str(e))
@@ -327,11 +361,15 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
             state["services"].pop(stem, None)
 
         return schemas.CharacterEntrySchema(
-            id=stem, name=characters.character_name(data) or stem,
+            id=stem,
+            name=characters.character_name(data) or stem,
         )
 
-    @app.post("/api/characters/parse-pdf", response_model=schemas.CharacterParseSchema,
-              tags=["character"])
+    @app.post(
+        "/api/characters/parse-pdf",
+        response_model=schemas.CharacterParseSchema,
+        tags=["character"],
+    )
     def parse_character_pdf(file: UploadFile = File(...)):
         """Parse a D&D Beyond PDF to YAML for review; does not save the sheet."""
         if Path(file.filename or "").suffix.lower() != ".pdf":
@@ -344,7 +382,9 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
                 config.model_overrides(state["overrides"])
             )
             stem, _, parsed_yaml = character_import.parse_character_pdf(
-                content, filename=file.filename or "character.pdf", model=model,
+                content,
+                filename=file.filename or "character.pdf",
+                model=model,
             )
         except character_import.CharacterImportError as e:
             raise _error(422, str(e))
@@ -353,7 +393,8 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
         except llm.LLMUnavailable as e:
             raise _model_failure(e)
         return schemas.CharacterParseSchema(
-            suggested_filename=f"{stem}.yaml", content=parsed_yaml,
+            suggested_filename=f"{stem}.yaml",
+            content=parsed_yaml,
         )
 
     # --- settings ---
@@ -379,7 +420,8 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
             "reasoning_model": reasoning_model,
             "fast_provider": fast_provider,
             "fast_model": fast_model,
-            "ollama_model": config._clean(effective.get("OLLAMA_MODEL")) or config.OLLAMA_MODEL,
+            "ollama_model": config._clean(effective.get("OLLAMA_MODEL"))
+            or config.OLLAMA_MODEL,
         }
         fields = []
         for setting in config.MODEL_SETTINGS:
@@ -397,21 +439,24 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
             if setting.secret and value:
                 owner = config.PROVIDER_BY_KEY_ENV.get(setting.env)
                 problem = config.key_problem(owner, value) if owner else None
-            fields.append(schemas.SettingFieldSchema(
-                key=setting.key,
-                label=setting.label,
-                help=setting.help,
-                # A secret is masked, always - including when it came from the environment, so
-                # the response is never a way to read the key back out of the server.
-                value=config.mask_secret(value) if setting.secret else value,
-                secret=setting.secret,
-                choices=list(setting.choices) if setting.choices else None,
-                group=setting.group,
-                resolved=config.mask_secret(value) if setting.secret else resolved,
-                problem=problem,
-            ))
+            fields.append(
+                schemas.SettingFieldSchema(
+                    key=setting.key,
+                    label=setting.label,
+                    help=setting.help,
+                    # A secret is masked, always - including when it came from the environment, so
+                    # the response is never a way to read the key back out of the server.
+                    value=config.mask_secret(value) if setting.secret else value,
+                    secret=setting.secret,
+                    choices=list(setting.choices) if setting.choices else None,
+                    group=setting.group,
+                    resolved=config.mask_secret(value) if setting.secret else resolved,
+                    problem=problem,
+                )
+            )
         pinned = [
-            setting.key for setting in config.MODEL_SETTINGS
+            setting.key
+            for setting in config.MODEL_SETTINGS
             if config._clean(launch.get(setting.env))
         ]
         notices = {
@@ -419,7 +464,13 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
             "fast": None,
         }
         for role, provider_name, model_name, model_key, provider_key in (
-            ("reasoning", reasoning_provider, reasoning_model, "reasoning_model", "reasoning_provider"),
+            (
+                "reasoning",
+                reasoning_provider,
+                reasoning_model,
+                "reasoning_model",
+                "reasoning_provider",
+            ),
             ("fast", fast_provider, fast_model, "fast_model", "fast_provider"),
         ):
             if model_key in pinned or provider_key in pinned:
@@ -487,9 +538,14 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
 
     # --- context installation ---
 
-    @app.post("/api/context/install", response_model=schemas.ContextInstallSchema,
-              tags=["settings"])
-    async def install_context(archive: UploadFile = File(...), provenance: UploadFile = File(...)):
+    @app.post(
+        "/api/context/install",
+        response_model=schemas.ContextInstallSchema,
+        tags=["settings"],
+    )
+    async def install_context(
+        archive: UploadFile = File(...), provenance: UploadFile = File(...)
+    ):
         """Install a local ZIP package and its required PROVENANCE.md sibling."""
         if provenance.filename != "PROVENANCE.md":
             raise _error(400, "The provenance upload must be named PROVENANCE.md.")
@@ -503,15 +559,97 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
         # next index validation; no user-uploaded path or content is returned here.
         return schemas.ContextInstallSchema(
             installed=installed,
-            provenance="context/PROVENANCE.md",
+            provenance="context/<context>.PROVENANCE.md",
         )
+
+    @app.post(
+        "/api/context/provenance-preview",
+        response_model=schemas.ContextProvenanceSchema,
+        tags=["settings"],
+    )
+    def provenance_preview(request: schemas.ContextUrlRequest):
+        """Download an HTTPS archive and draft attribution without installing it."""
+        try:
+            archive = context_manager.download_archive(request.url)
+            files = context_install._archive_bytes(archive)
+            names = [name for name, _ in files[:80]]
+            prompt = (
+                "Draft a concise Markdown PROVENANCE.md for a context archive. "
+                "State that the source was downloaded from the URL, list the archive files, "
+                "and leave licence/author claims as TODO unless evidenced by filenames. "
+                f"URL: {request.url}\nFiles:\n" + "\n".join(names)
+            )
+            model = state["backend"] or llm.build_llm(config.model_overrides(state["overrides"]))
+            provenance = llm.invoke(model, prompt)
+        except (context_manager.ContextManagerError, context_install.ContextInstallError) as error:
+            raise _error(400, str(error)) from error
+        except llm.LLMUnavailable as error:
+            raise _model_failure(error)
+        return schemas.ContextProvenanceSchema(url=request.url, provenance=provenance)
+
+    @app.post(
+        "/api/context/install-url",
+        response_model=schemas.ContextInstallSchema,
+        tags=["settings"],
+    )
+    def install_context_url(request: schemas.ContextUrlRequest):
+        """Install a context archive fetched from HTTPS, using supplied provenance."""
+        try:
+            archive = context_manager.download_archive(request.url)
+            provenance = request.provenance.encode("utf-8")
+            installed = context_install.install(archive, provenance, config.CONTEXT_DIR_PATH)
+        except (context_manager.ContextManagerError, context_install.ContextInstallError) as error:
+            raise _error(400, str(error)) from error
+        return schemas.ContextInstallSchema(installed=installed, provenance="context/PROVENANCE.md")
+
+    @app.get("/api/context/installed", response_model=list[schemas.InstalledContextSchema], tags=["settings"])
+    def installed_contexts():
+        root = config.CONTEXT_DIR_PATH
+        if not root.is_dir():
+            return []
+        result = []
+        for path in sorted(root.iterdir()):
+            if not path.is_dir() or path.name.startswith("."):
+                continue
+            provenance = (path / "PROVENANCE.md") if path.name == "srd" else root / f"{path.name}.PROVENANCE.md"
+            result.append(schemas.InstalledContextSchema(
+                name=path.name, key=path.name,
+                provenance_url=f"/api/context/provenance/{path.name}" if provenance.is_file() else None,
+            ))
+        return result
+
+    @app.delete(
+        "/api/context/{source}",
+        response_model=schemas.ContextActionSchema,
+        tags=["settings"],
+    )
+    def delete_context(source: str):
+        try:
+            context_manager.delete(source, config.CONTEXT_DIR_PATH)
+        except context_manager.ContextManagerError as error:
+            raise _error(404, str(error)) from error
+        return schemas.ContextActionSchema(source=source, status="deleted")
+
+    @app.post(
+        "/api/context/srd/update",
+        response_model=schemas.ContextActionSchema,
+        tags=["settings"],
+    )
+    def update_srd():
+        try:
+            context_manager.update_srd(config.CONTEXT_DIR_PATH)
+        except context_manager.ContextManagerError as error:
+            raise _error(502, str(error)) from error
+        return schemas.ContextActionSchema(source="srd", status="updated")
 
     # --- generation ---
 
-    @app.post("/api/scenario", response_model=schemas.GenerationSchema,
-              tags=["generation"])
-    def post_scenario(request: schemas.ScenarioRequest,
-                      character: str | None = Query(default=None)):
+    @app.post(
+        "/api/scenario", response_model=schemas.GenerationSchema, tags=["generation"]
+    )
+    def post_scenario(
+        request: schemas.ScenarioRequest, character: str | None = Query(default=None)
+    ):
         """Generate book loadouts for a scenario.
 
         Long-running: the model call dominates (tens of seconds). A client should show a
@@ -531,9 +669,11 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
         return schemas.GenerationSchema.from_generation(generation)
 
     @app.post("/api/ask", response_model=schemas.GenerationSchema, tags=["generation"])
-    def post_ask(request: schemas.AskRequest,
-                 scenario: str = Query(description="The scenario the question refines."),
-                 character: str | None = Query(default=None)):
+    def post_ask(
+        request: schemas.AskRequest,
+        scenario: str = Query(description="The scenario the question refines."),
+        character: str | None = Query(default=None),
+    ):
         """Answer a follow-up about a previous scenario's books.
 
         Takes the scenario rather than a session id, because the cache already keys on
@@ -542,7 +682,9 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
         svc = service_for(character)
         previous = svc.find_cached(scenario)
         if previous is None:
-            raise _error(404, "No books are cached for that scenario; generate it first.")
+            raise _error(
+                404, "No books are cached for that scenario; generate it first."
+            )
         try:
             return schemas.GenerationSchema.from_generation(
                 svc.refine(request.question, previous, thread_id=request.thread_id)
@@ -575,33 +717,52 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
         thread_id = request.get("thread_id")
 
         if op == "scenario":
-            generation = svc.scenario(request["scenario"], progress=emit,
-                                      on_token=on_token)
+            generation = svc.scenario(
+                request["scenario"], progress=emit, on_token=on_token
+            )
             return schemas.GenerationSchema.from_generation(generation).model_dump()
 
         if op == "refine":
             previous = svc.find_cached(request["scenario"])
             if previous is None:
-                raise _error(404, "No books are cached for that scenario; generate it first.")
-            generation = svc.refine(request["question"], previous, progress=emit,
-                                    thread_id=thread_id, on_token=on_token)
+                raise _error(
+                    404, "No books are cached for that scenario; generate it first."
+                )
+            generation = svc.refine(
+                request["question"],
+                previous,
+                progress=emit,
+                thread_id=thread_id,
+                on_token=on_token,
+            )
             return schemas.GenerationSchema.from_generation(generation).model_dump()
 
         if op == "character":
-            answer = svc.ask_character(request["question"], progress=emit,
-                                      thread_id=thread_id, on_token=on_token)
+            answer = svc.ask_character(
+                request["question"],
+                progress=emit,
+                thread_id=thread_id,
+                on_token=on_token,
+            )
             return schemas.AnswerSchema.from_answer(answer).model_dump()
 
         if op == "rules":
-            answer = svc.ask_rules(request["question"], progress=emit, thread_id=thread_id,
-                                   on_token=on_token)
+            answer = svc.ask_rules(
+                request["question"],
+                progress=emit,
+                thread_id=thread_id,
+                on_token=on_token,
+            )
             return schemas.AnswerSchema.from_answer(answer).model_dump()
 
         if op == "selection":
             answer = svc.ask_rules_contextual(
-                request["selected_text"], context=request.get("context") or "",
-                attachments=request.get("document"), progress=emit,
-                thread_id=thread_id, on_token=on_token,
+                request["selected_text"],
+                context=request.get("context") or "",
+                attachments=request.get("document"),
+                progress=emit,
+                thread_id=thread_id,
+                on_token=on_token,
             )
             return schemas.AnswerSchema.from_answer(answer).model_dump()
 
@@ -653,7 +814,9 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
                 return
 
             if isinstance(value, HTTPException):
-                await send(streaming.error(op, value.status_code, str(value.detail), ident))
+                await send(
+                    streaming.error(op, value.status_code, str(value.detail), ident)
+                )
                 return
             mapped = _status_for(value)
             if mapped is None:
@@ -682,13 +845,20 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
         except Exception:  # noqa: BLE001 - log the loop breaking, not a peer leaving
             logging.exception("Streaming socket closed unexpectedly")
 
-    @app.get("/api/cached", response_model=schemas.GenerationSchema | None,
-             tags=["generation"])
-    def get_cached(scenario: str = Query(...), character: str | None = Query(default=None)):
+    @app.get(
+        "/api/cached",
+        response_model=schemas.GenerationSchema | None,
+        tags=["generation"],
+    )
+    def get_cached(
+        scenario: str = Query(...), character: str | None = Query(default=None)
+    ):
         """The stored run for a scenario, or null. Lets a client avoid a duplicate run."""
         svc = service_for(character)
         generation = svc.find_cached(scenario)
-        return schemas.GenerationSchema.from_generation(generation) if generation else None
+        return (
+            schemas.GenerationSchema.from_generation(generation) if generation else None
+        )
 
     # --- history and reading ---
 
@@ -704,9 +874,12 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
         svc = service_for(character)
         return [
             schemas.RunSummary(
-                id=_run_id(run["directory"]), scenario=run["scenario"],
-                character=run.get("character"), level=run.get("level"),
-                created_at=run.get("created_at"), model=run.get("model"),
+                id=_run_id(run["directory"]),
+                scenario=run["scenario"],
+                character=run.get("character"),
+                level=run.get("level"),
+                created_at=run.get("created_at"),
+                model=run.get("model"),
                 book_count=run.get("book_count", 0),
                 book_names=[n for n in run.get("book_names", []) if n],
                 timings=schemas.TimingsSchema(
@@ -717,8 +890,11 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
             for run in svc.history()
         ]
 
-    @app.get("/api/runs/{reference:path}", response_model=schemas.RunBooksSchema,
-             tags=["history"])
+    @app.get(
+        "/api/runs/{reference:path}",
+        response_model=schemas.RunBooksSchema,
+        tags=["history"],
+    )
     def get_run(reference: str, character: str | None = Query(default=None)):
         """Reopen a stored run by opaque id, scenario hash, directory or text fragment.
 
@@ -743,17 +919,28 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
             preamble=generation.preamble,
             pairings=generation.pairings,
             books=[
-                schemas.BookSchema(index=b.index, name=b.name, text=b.text,
-                                   picks=b.picks or {}, cache_path=b.cache_path,
-                                   rating=b.rating)
+                schemas.BookSchema(
+                    index=b.index,
+                    name=b.name,
+                    text=b.text,
+                    picks=b.picks or {},
+                    cache_path=b.cache_path,
+                    rating=b.rating,
+                )
                 for b in generation.books
             ],
         )
 
-    @app.post("/api/runs/{reference:path}/rate", response_model=list[schemas.BookSchema],
-              tags=["history"])
-    def post_rate(reference: str, request: schemas.RateRequest,
-                  character: str | None = Query(default=None)):
+    @app.post(
+        "/api/runs/{reference:path}/rate",
+        response_model=list[schemas.BookSchema],
+        tags=["history"],
+    )
+    def post_rate(
+        reference: str,
+        request: schemas.RateRequest,
+        character: str | None = Query(default=None),
+    ):
         """Record an outcome rating for one book, or every book in the run.
 
         A rating belongs to a book *slot*, so re-generating a scenario carries it
@@ -768,34 +955,47 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
         targets = _select_books(generation.books, request.book)
         if not targets:
             available = ", ".join(b.name for b in generation.books)
-            raise _error(404, f"No book matched '{request.book}'. Available: {available}.")
+            raise _error(
+                404, f"No book matched '{request.book}'. Available: {available}."
+            )
 
         rated = []
         for book in targets:
             if not book.cache_path:
                 continue
             try:
-                entry = cache_store.rate(book.cache_path, score=request.score,
-                                         notes=request.notes, outcome=request.outcome)
+                entry = cache_store.rate(
+                    book.cache_path,
+                    score=request.score,
+                    notes=request.notes,
+                    outcome=request.outcome,
+                )
             except OSError as e:
                 raise _error(500, f"Could not write the rating: {e}")
             output = entry.get("output") or {}
-            rated.append(schemas.BookSchema(
-                index=output.get("book_index", book.index),
-                name=output.get("book_name", book.name),
-                text=output.get("text", book.text),
-                picks=output.get("picks") or {},
-                cache_path=book.cache_path,
-                rating=entry.get("rating"),
-            ))
+            rated.append(
+                schemas.BookSchema(
+                    index=output.get("book_index", book.index),
+                    name=output.get("book_name", book.name),
+                    text=output.get("text", book.text),
+                    picks=output.get("picks") or {},
+                    cache_path=book.cache_path,
+                    rating=entry.get("rating"),
+                )
+            )
         return rated
 
     # --- conversations ---
 
-    @app.get("/api/conversations", response_model=list[schemas.ConversationSummary],
-             tags=["conversations"])
-    def get_conversations(kind: str | None = Query(default=None),
-                          character: str | None = Query(default=None)):
+    @app.get(
+        "/api/conversations",
+        response_model=list[schemas.ConversationSummary],
+        tags=["conversations"],
+    )
+    def get_conversations(
+        kind: str | None = Query(default=None),
+        character: str | None = Query(default=None),
+    ):
         """Every stored ask/chat conversation, newest first.
 
         A conversation is a *thread*: the questions asked and the answers given, in order.
@@ -811,10 +1011,16 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
             for conversation in svc.conversations(kind=kind)
         ]
 
-    @app.get("/api/conversations/{reference:path}", response_model=schemas.ConversationSchema,
-             tags=["conversations"])
-    def get_conversation(reference: str, kind: str | None = Query(default=None),
-                         character: str | None = Query(default=None)):
+    @app.get(
+        "/api/conversations/{reference:path}",
+        response_model=schemas.ConversationSchema,
+        tags=["conversations"],
+    )
+    def get_conversation(
+        reference: str,
+        kind: str | None = Query(default=None),
+        character: str | None = Query(default=None),
+    ):
         """One stored conversation, every turn in order.
 
         ``reference`` is the thread's id, or a fragment of its opening question - so a
@@ -828,11 +1034,14 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
 
     # --- questions ---
 
-    @app.get("/api/character/ask", response_model=schemas.AnswerSchema,
-             tags=["character"])
-    def get_character_answer(question: str = Query(min_length=1),
-                             thread_id: str | None = Query(default=None),
-                             character: str | None = Query(default=None)):
+    @app.get(
+        "/api/character/ask", response_model=schemas.AnswerSchema, tags=["character"]
+    )
+    def get_character_answer(
+        question: str = Query(min_length=1),
+        thread_id: str | None = Query(default=None),
+        character: str | None = Query(default=None),
+    ):
         """Ask about the character: the ``/c`` command.
 
         A sheet fact (``/c perception``) is answered exactly from the YAML with no model
@@ -844,7 +1053,8 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
         svc = service_for(character)
         try:
             return schemas.AnswerSchema.from_answer(
-                svc.ask_character(question, thread_id=thread_id))
+                svc.ask_character(question, thread_id=thread_id)
+            )
         except service.CharacterNotLoaded as e:
             raise _error(409, str(e))
         except (llm.EmptyCompletion, llm.LLMUnavailable) as e:
@@ -853,9 +1063,11 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
             raise _error(400, str(e))
 
     @app.get("/api/rules", response_model=schemas.AnswerSchema, tags=["rules"])
-    def get_rules_answer(question: str = Query(min_length=1),
-                         thread_id: str | None = Query(default=None),
-                         character: str | None = Query(default=None)):
+    def get_rules_answer(
+        question: str = Query(min_length=1),
+        thread_id: str | None = Query(default=None),
+        character: str | None = Query(default=None),
+    ):
         """Ask a rules question: the ``/?`` command, grounded in the 2024 SRD.
 
         A 404 here means the SRD genuinely has no rule for the question - rests, the
@@ -868,7 +1080,8 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
         svc = service_for(character)
         try:
             return schemas.AnswerSchema.from_answer(
-                svc.ask_rules(question, thread_id=thread_id))
+                svc.ask_rules(question, thread_id=thread_id)
+            )
         except rules.RulesUnavailable as e:
             raise _error(404, str(e))
         except (llm.EmptyCompletion, llm.LLMUnavailable) as e:
@@ -876,15 +1089,22 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
         except ValueError as e:
             raise _error(400, str(e))
 
-    @app.get("/api/rules/contextual", response_model=schemas.AnswerSchema, tags=["rules"])
-    def get_rules_contextual(selected_text: str = Query(min_length=1,
-                                                         description="Text selected from the book prose"),
-                              context: str | None = Query(default=None,
-                                                          description="The sentence the selection came from"),
-                              document: list[str] | None = Query(default=None,
-                                                                 description="A document attached to the selection, repeatable"),
-                              thread_id: str | None = Query(default=None),
-                              character: str | None = Query(default=None)):
+    @app.get(
+        "/api/rules/contextual", response_model=schemas.AnswerSchema, tags=["rules"]
+    )
+    def get_rules_contextual(
+        selected_text: str = Query(
+            min_length=1, description="Text selected from the book prose"
+        ),
+        context: str | None = Query(
+            default=None, description="The sentence the selection came from"
+        ),
+        document: list[str] | None = Query(
+            default=None, description="A document attached to the selection, repeatable"
+        ),
+        thread_id: str | None = Query(default=None),
+        character: str | None = Query(default=None),
+    ):
         """Explain a phrase selected from a book's prose, grounded in the 2024 SRD.
 
         Three retrieval paths are tried in falling order of precision - a heading naming the
@@ -914,8 +1134,13 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
         svc = service_for(character)
         try:
             return schemas.AnswerSchema.from_answer(
-                svc.ask_rules_contextual(selected_text, context=context or "",
-                                         attachments=document, thread_id=thread_id))
+                svc.ask_rules_contextual(
+                    selected_text,
+                    context=context or "",
+                    attachments=document,
+                    thread_id=thread_id,
+                )
+            )
         except rules.RulesUnavailable as e:
             raise _error(404, str(e))
         except (llm.EmptyCompletion, llm.LLMUnavailable) as e:
@@ -924,9 +1149,10 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
             raise _error(400, str(e))
 
     @app.get("/api/spell", response_model=schemas.SpellSchema, tags=["rules"])
-    def get_spell(name: str = Query(min_length=1,
-                                    description="Spell name, e.g. Fireball"),
-                  character: str | None = Query(default=None)):
+    def get_spell(
+        name: str = Query(min_length=1, description="Spell name, e.g. Fireball"),
+        character: str | None = Query(default=None),
+    ):
         """One spell's own text, quoted from a vendored file.
 
         Deterministic - no model is involved, so this cannot hallucinate a damage die. The
@@ -946,7 +1172,7 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
                 404,
                 f"No spell named '{name}' is in the 2024 SRD or the spell corpus. "
                 "Check the spelling - the corpus uses the name as published, so "
-                "\"Tenser's Floating Disk\" rather than \"Floating Disk\".",
+                '"Tenser\'s Floating Disk" rather than "Floating Disk".',
             )
         return schemas.SpellSchema(
             **spellstats.attach(spell),
@@ -954,9 +1180,12 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
         )
 
     @app.get("/api/invocation", response_model=schemas.SpellSchema, tags=["rules"])
-    def get_invocation(name: str = Query(min_length=1,
-                                         description="Invocation name, e.g. Agonizing Blast"),
-                       character: str | None = Query(default=None)):
+    def get_invocation(
+        name: str = Query(
+            min_length=1, description="Invocation name, e.g. Agonizing Blast"
+        ),
+        character: str | None = Query(default=None),
+    ):
         """One Eldritch Invocation's rules, read from our own class context.
 
         A separate endpoint from ``/api/spell`` because an invocation is not a spell: the
@@ -979,7 +1208,7 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
                 404,
                 f"No Eldritch Invocation named '{name}' is in the class context. "
                 "Check the spelling - the context uses the name as published, so "
-                "\"Agonizing Blast\" rather than \"Agonizing\".",
+                '"Agonizing Blast" rather than "Agonizing".',
             )
         return schemas.SpellSchema(
             **spellstats.attach(invocation),
@@ -1017,28 +1246,36 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
     # --- index search ---
 
     @app.get("/api/search", response_model=schemas.SearchResultSchema, tags=["search"])
-    def get_search(query: str = Query(default="",
-                                      description="Text to search for. May be empty in text mode."),
-                   mode: str = Query(default="vector",
-                                     description="vector (similarity), text (substring), or hybrid"),
-                   limit: int = Query(default=search.DEFAULT_LIMIT, ge=1,
-                                      le=search.MAX_LIMIT),
-                   offset: int = Query(default=0, ge=0),
-                   class_name: list[str] | None = Query(default=None, alias="class",
-                                                        description="Class list to require, repeatable"),
-                   school: str | None = Query(default=None),
-                   level_min: int | None = Query(default=None, ge=0, le=9),
-                   level_max: int | None = Query(default=None, ge=0, le=9),
-                   ritual: bool | None = Query(default=None),
-                   spells_only: bool = Query(default=True),
-                   doc_type: str | None = Query(
-                       default=None,
-                       description=("all, spell, item, srd or ionas-politis. An explicit "
-                                    "value wins over spells_only; omit it to leave the "
-                                    "choice to spells_only"),
-                   ),
-                   all_terms: bool = Query(default=True,
-                                           description="Text mode: require every word, not just one")):
+    def get_search(
+        query: str = Query(
+            default="", description="Text to search for. May be empty in text mode."
+        ),
+        mode: str = Query(
+            default="vector",
+            description="vector (similarity), text (substring), or hybrid",
+        ),
+        limit: int = Query(default=search.DEFAULT_LIMIT, ge=1, le=search.MAX_LIMIT),
+        offset: int = Query(default=0, ge=0),
+        class_name: list[str] | None = Query(
+            default=None, alias="class", description="Class list to require, repeatable"
+        ),
+        school: str | None = Query(default=None),
+        level_min: int | None = Query(default=None, ge=0, le=9),
+        level_max: int | None = Query(default=None, ge=0, le=9),
+        ritual: bool | None = Query(default=None),
+        spells_only: bool = Query(default=True),
+        doc_type: str | None = Query(
+            default=None,
+            description=(
+                "all, spell, item, srd or ionas-politis. An explicit "
+                "value wins over spells_only; omit it to leave the "
+                "choice to spells_only"
+            ),
+        ),
+        all_terms: bool = Query(
+            default=True, description="Text mode: require every word, not just one"
+        ),
+    ):
         """Search the vector index directly, for inspection and testing.
 
         This is the diagnostic surface, not the recommender: it can return a spell the
@@ -1076,10 +1313,19 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
         """
         try:
             result = search.search(
-                get_db(), query, mode=mode, limit=limit, offset=offset,
-                classes=class_name or (), school=school, level_min=level_min,
-                level_max=level_max, ritual=ritual, spells_only=spells_only,
-                all_terms=all_terms, doc_type=doc_type,
+                get_db(),
+                query,
+                mode=mode,
+                limit=limit,
+                offset=offset,
+                classes=class_name or (),
+                school=school,
+                level_min=level_min,
+                level_max=level_max,
+                ritual=ritual,
+                spells_only=spells_only,
+                all_terms=all_terms,
+                doc_type=doc_type,
             )
         except ValueError as e:
             raise _error(400, str(e))
@@ -1087,8 +1333,11 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
             raise _model_failure(e)
         return schemas.SearchResultSchema.from_result(result)
 
-    @app.get("/api/search/facets", response_model=schemas.SearchFacetsResponse,
-             tags=["search"])
+    @app.get(
+        "/api/search/facets",
+        response_model=schemas.SearchFacetsResponse,
+        tags=["search"],
+    )
     def get_search_facets():
         """Every class, school and level the index actually holds, with counts.
 
@@ -1100,16 +1349,27 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
         return schemas.SearchFacetsResponse(
             index_version=config.INDEX_VERSION,
             facets=schemas.SearchFacetsSchema(
-                classes=[schemas.SearchFacetSchema(value=f.value, count=f.count)
-                         for f in found.classes],
-                schools=[schemas.SearchFacetSchema(value=f.value, count=f.count)
-                         for f in found.schools],
-                levels=[schemas.SearchLevelFacetSchema(level=f.level, label=f.label,
-                                                       count=f.count)
-                        for f in found.levels],
-                rituals=found.rituals, spells=found.spells, chunks=found.chunks,
-                doc_types=[schemas.SearchFacetSchema(value=f.value, count=f.count)
-                           for f in found.doc_types],
+                classes=[
+                    schemas.SearchFacetSchema(value=f.value, count=f.count)
+                    for f in found.classes
+                ],
+                schools=[
+                    schemas.SearchFacetSchema(value=f.value, count=f.count)
+                    for f in found.schools
+                ],
+                levels=[
+                    schemas.SearchLevelFacetSchema(
+                        level=f.level, label=f.label, count=f.count
+                    )
+                    for f in found.levels
+                ],
+                rituals=found.rituals,
+                spells=found.spells,
+                chunks=found.chunks,
+                doc_types=[
+                    schemas.SearchFacetSchema(value=f.value, count=f.count)
+                    for f in found.doc_types
+                ],
             ),
         )
 
@@ -1130,9 +1390,12 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
         return [schemas.SrdDocumentSchema.from_document(d) for d in srd.documents()]
 
     @app.get("/api/srd/{name}", response_model=schemas.SrdSectionSchema, tags=["rules"])
-    def srd_section(name: str,
-                    slug: str | None = Query(default=None,
-                                             description="Heading anchor; omit for the whole file")):
+    def srd_section(
+        name: str,
+        slug: str | None = Query(
+            default=None, description="Heading anchor; omit for the whole file"
+        ),
+    ):
         """One section of one vendored SRD file, as renderable Markdown.
 
         Deterministic, like ``/api/spell``: the text is read from the file, so this cannot
@@ -1150,16 +1413,39 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
                 return schemas.SrdSectionSchema.from_section(srd.section(name, slug))
             found = srd.document(name)
             return schemas.SrdSectionSchema(
-                document=found.name, title=found.title, heading=found.title,
-                slug="", path=found.path, text=srd.text(name),
+                document=found.name,
+                title=found.title,
+                heading=found.title,
+                slug="",
+                path=found.path,
+                text=srd.text(name),
             )
         except rules.RulesUnavailable as e:
             raise _error(404, str(e))
 
     # --- our own class context ---
 
-    @app.get("/api/class-context",
-              response_model=list[schemas.ClassContextFileSchema], tags=["rules"])
+    @app.get("/api/context/provenance/{source}", response_class=PlainTextResponse,
+              tags=["settings"])
+    def context_provenance(source: str):
+        if source == "srd":
+            path = config.CONTEXT_DIR_PATH / "srd" / "PROVENANCE.md"
+        else:
+            # Installed archives use their top-level directory name for the adjacent
+            # provenance filename. Keep the URL to one filename component so it cannot
+            # escape the context directory.
+            if not source or source in {".", ".."} or "/" in source or "\\" in source:
+                raise _error(404, "No provenance file is available for this context.")
+            path = config.CONTEXT_DIR_PATH / f"{source}.PROVENANCE.md"
+        if not path.is_file():
+            raise _error(404, "No provenance file is available for this context.")
+        return path.read_text(encoding="utf-8")
+
+    @app.get(
+        "/api/class-context",
+        response_model=list[schemas.ClassContextFileSchema],
+        tags=["rules"],
+    )
     def class_context_files():
         """Every class context file, class-wide rules first, then pacts, then patrons.
 
@@ -1177,8 +1463,11 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
             for found in rules.class_context_index()
         ]
 
-    @app.get("/api/class-context/{path:path}",
-              response_model=schemas.ClassContextSchema, tags=["rules"])
+    @app.get(
+        "/api/class-context/{path:path}",
+        response_model=schemas.ClassContextSchema,
+        tags=["rules"],
+    )
     def class_context_file(path: str):
         """One class context file, as renderable Markdown.
 
@@ -1212,12 +1501,11 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
         Derived from the directory rather than listed in code, for the same reason the class
         context list is: a file added to the source appears here without an edit.
         """
-        return [
-            schemas.IonasFileSchema(**found)
-            for found in ionas.files()
-        ]
+        return [schemas.IonasFileSchema(**found) for found in ionas.files()]
 
-    @app.get("/api/ionas/{name}", response_model=schemas.IonasSectionSchema, tags=["rules"])
+    @app.get(
+        "/api/ionas/{name}", response_model=schemas.IonasSectionSchema, tags=["rules"]
+    )
     def ionas_rule(name: str):
         """One rule from the optional rulebook, quoted, by name.
 
@@ -1234,13 +1522,18 @@ def create_app(*, vector_db=None, backend=None, character_name=None,
             )
         found = ionas.lookup(name)
         if found is None:
-            raise _error(404, f"No rule named '{name}' in the optional rulebook source.")
+            raise _error(
+                404, f"No rule named '{name}' in the optional rulebook source."
+            )
         return schemas.IonasSectionSchema(**found)
 
     # --- licensing ---
 
-    @app.get("/api/licensing", response_model=list[schemas.LicenceSourceSchema],
-              tags=["meta"])
+    @app.get(
+        "/api/licensing",
+        response_model=list[schemas.LicenceSourceSchema],
+        tags=["meta"],
+    )
     def licensing_sources():
         """Every third-party source this app knows about, and the attribution it requires.
 

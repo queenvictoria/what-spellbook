@@ -55,9 +55,15 @@ def api(tmp_path, monkeypatch):
     before asking anything and the service will see the edited version.
     """
     fake_llm = FakeServiceLLM()
-    app = create_app(vector_db=FakeDB(), backend=fake_llm, character_name="lois",
-                     cache_dir=str(tmp_path / "cache"))
-    monkeypatch.setattr("backend.libs.characters.load_character_data", lambda name, **kw: client.sheet)
+    app = create_app(
+        vector_db=FakeDB(),
+        backend=fake_llm,
+        character_name="lois",
+        cache_dir=str(tmp_path / "cache"),
+    )
+    monkeypatch.setattr(
+        "backend.libs.characters.load_character_data", lambda name, **kw: client.sheet
+    )
     client = TestClient(app)
     client.sheet = dict(LOIS)
     return client
@@ -93,7 +99,7 @@ def test_openapi_schema_is_valid(api):
     """The front end generates its client from this, so it must serialise."""
     schema = api.get("/openapi.json").json()
     assert "/api/scenario" in schema["paths"]
-    assert schema["info"]["title"] == "what-spellbook API"
+    assert schema["info"]["title"] == "What Loadout API"
 
 
 def test_sheet_keys_are_listed(api):
@@ -119,15 +125,20 @@ def test_character_import_writes_and_lists_a_sheet(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "CHARACTERS_DIR", str(tmp_path / "characters"))
     client = TestClient(create_app(cache_dir=tmp_path / "cache"))
 
-    response = client.post("/api/characters", json={
-        "filename": "mira.yaml",
-        "content": "Name: Mira\nClass: Wizard\nCurrent Level: 3\n",
-    })
+    response = client.post(
+        "/api/characters",
+        json={
+            "filename": "mira.yaml",
+            "content": "Name: Mira\nClass: Wizard\nCurrent Level: 3\n",
+        },
+    )
 
     assert response.status_code == 201
     assert response.json() == {"id": "mira", "name": "Mira"}
-    assert (tmp_path / "characters" / "mira.yaml").read_text(encoding="utf-8").startswith(
-        "Name: Mira"
+    assert (
+        (tmp_path / "characters" / "mira.yaml")
+        .read_text(encoding="utf-8")
+        .startswith("Name: Mira")
     )
     assert client.get("/api/characters").json() == [{"id": "mira", "name": "Mira"}]
 
@@ -135,14 +146,19 @@ def test_character_import_writes_and_lists_a_sheet(tmp_path, monkeypatch):
 def test_character_import_refuses_to_replace_without_opt_in(tmp_path, monkeypatch):
     directory = tmp_path / "characters"
     directory.mkdir()
-    (directory / "mira.yaml").write_text("Name: Mira\nClass: Wizard\n", encoding="utf-8")
+    (directory / "mira.yaml").write_text(
+        "Name: Mira\nClass: Wizard\n", encoding="utf-8"
+    )
     monkeypatch.setattr(config, "CHARACTERS_DIR", str(directory))
     client = TestClient(create_app(cache_dir=tmp_path / "cache"))
 
-    response = client.post("/api/characters", json={
-        "filename": "mira.yaml",
-        "content": "Name: Mira\nClass: Cleric\n",
-    })
+    response = client.post(
+        "/api/characters",
+        json={
+            "filename": "mira.yaml",
+            "content": "Name: Mira\nClass: Cleric\n",
+        },
+    )
 
     assert response.status_code == 409
     assert "already exists" in response.json()["detail"]
@@ -152,15 +168,20 @@ def test_character_import_refuses_to_replace_without_opt_in(tmp_path, monkeypatc
 def test_character_import_can_replace_when_explicitly_requested(tmp_path, monkeypatch):
     directory = tmp_path / "characters"
     directory.mkdir()
-    (directory / "mira.yaml").write_text("Name: Mira\nClass: Wizard\n", encoding="utf-8")
+    (directory / "mira.yaml").write_text(
+        "Name: Mira\nClass: Wizard\n", encoding="utf-8"
+    )
     monkeypatch.setattr(config, "CHARACTERS_DIR", str(directory))
     client = TestClient(create_app(cache_dir=tmp_path / "cache"))
 
-    response = client.post("/api/characters", json={
-        "filename": "mira.yaml",
-        "content": "Name: Mira Updated\nClass: Cleric\n",
-        "overwrite": True,
-    })
+    response = client.post(
+        "/api/characters",
+        json={
+            "filename": "mira.yaml",
+            "content": "Name: Mira Updated\nClass: Cleric\n",
+            "overwrite": True,
+        },
+    )
 
     assert response.status_code == 201
     assert response.json() == {"id": "mira", "name": "Mira Updated"}
@@ -171,14 +192,20 @@ def test_character_import_rejects_invalid_yaml_and_path_names(tmp_path, monkeypa
     monkeypatch.setattr(config, "CHARACTERS_DIR", str(tmp_path / "characters"))
     client = TestClient(create_app(cache_dir=tmp_path / "cache"))
 
-    malformed = client.post("/api/characters", json={
-        "filename": "bad.yaml",
-        "content": "Class: [unclosed\n",
-    })
-    traversal = client.post("/api/characters", json={
-        "filename": "../outside.yaml",
-        "content": "Name: Outside\n",
-    })
+    malformed = client.post(
+        "/api/characters",
+        json={
+            "filename": "bad.yaml",
+            "content": "Class: [unclosed\n",
+        },
+    )
+    traversal = client.post(
+        "/api/characters",
+        json={
+            "filename": "../outside.yaml",
+            "content": "Name: Outside\n",
+        },
+    )
 
     assert malformed.status_code == 422
     assert "Invalid YAML" in malformed.json()["detail"]
@@ -195,8 +222,12 @@ def test_pdf_character_parse_returns_an_unsaved_review_preview(tmp_path, monkeyp
         assert model is backend
         return "lois", {"Name": "Lois"}, "Name: Lois\n"
 
-    app = create_app(vector_db=FakeDB(), backend=backend, character_name="lois",
-                     cache_dir=tmp_path / "cache")
+    app = create_app(
+        vector_db=FakeDB(),
+        backend=backend,
+        character_name="lois",
+        cache_dir=tmp_path / "cache",
+    )
     client = TestClient(app)
     monkeypatch.setattr(character_import, "parse_character_pdf", parsed)
 
@@ -222,10 +253,11 @@ def test_pdf_character_parse_rejects_wrong_file_extension(api):
     assert "Choose a PDF" in response.json()["detail"]
 
 
-
 def test_character_lookup_is_exact_and_does_not_call_the_model(api):
     """A sheet fact must not be routed to the model: it is instant and already known."""
-    body = api.get("/api/character/ask", params={"question": "passive perception"}).json()
+    body = api.get(
+        "/api/character/ask", params={"question": "passive perception"}
+    ).json()
     assert body["answer"] == "12"
     assert body["source"] == "sheet"
 
@@ -238,13 +270,17 @@ def test_character_lookup_reports_its_sheet_field(api):
 
 
 def test_character_duplicate_spell_is_answered_from_the_sheet(api):
-    sheet = dict(LOIS, **{
-        "Always Prepared Spells": "Light, Sacred Flame",
-        "Cantrips From Other Sources": "Light, Mending",
-    })
+    sheet = dict(
+        LOIS,
+        **{
+            "Always Prepared Spells": "Light, Sacred Flame",
+            "Cantrips From Other Sources": "Light, Mending",
+        },
+    )
     api.sheet = sheet
-    body = api.get("/api/character/ask",
-                   params={"question": "why do I have two Light spells"}).json()
+    body = api.get(
+        "/api/character/ask", params={"question": "why do I have two Light spells"}
+    ).json()
     assert body["source"] == "sheet"
     assert "2 separate sources" in body["answer"]
 
@@ -273,7 +309,9 @@ def test_scenario_reports_per_phase_timings(api):
 
 def test_scenario_reports_legality_warnings(api):
     """A book whose picks are illegal must not be returned as if it were usable."""
-    assert isinstance(api.post("/api/scenario", json={"scenario": SCENARIO}).json()["warnings"], list)
+    assert isinstance(
+        api.post("/api/scenario", json={"scenario": SCENARIO}).json()["warnings"], list
+    )
 
 
 def test_a_repeat_scenario_is_served_from_the_cache(api):
@@ -331,8 +369,9 @@ def test_an_unreachable_model_says_how_to_fix_it(api, monkeypatch):
         "backend.libs.llm.invoke",
         lambda *a, **k: (_ for _ in ()).throw(
             llm.LLMUnavailable(
-                llm.explain_failure(ConnectionError("Failed to connect to Ollama."),
-                                    model="qwen3.5:4b")
+                llm.explain_failure(
+                    ConnectionError("Failed to connect to Ollama."), model="qwen3.5:4b"
+                )
             )
         ),
     )
@@ -353,7 +392,9 @@ def test_a_dead_embedding_server_is_503_not_500(api, monkeypatch):
     monkeypatch.setattr(
         "backend.libs.retrieval.retrieve",
         lambda *a, **k: (_ for _ in ()).throw(
-            llm.EmbeddingUnavailable("Ollama is not reachable at http://127.0.0.1:11434")
+            llm.EmbeddingUnavailable(
+                "Ollama is not reachable at http://127.0.0.1:11434"
+            )
         ),
     )
     response = api.post("/api/scenario", json={"scenario": "a fourth scenario"})
@@ -371,15 +412,19 @@ def test_an_embedding_failure_is_a_model_failure_too(api, monkeypatch):
 
 
 def test_ask_without_cached_books_is_404(api):
-    response = api.post("/api/ask", params={"scenario": "never run"},
-                        json={"question": "why?"})
+    response = api.post(
+        "/api/ask", params={"scenario": "never run"}, json={"question": "why?"}
+    )
     assert response.status_code == 404
 
 
 def test_ask_refines_a_cached_scenario(api):
     api.post("/api/scenario", json={"scenario": SCENARIO})
-    response = api.post("/api/ask", params={"scenario": SCENARIO},
-                        json={"question": "What about fire resistance?"})
+    response = api.post(
+        "/api/ask",
+        params={"scenario": SCENARIO},
+        json={"question": "What about fire resistance?"},
+    )
     assert response.status_code == 200
 
 
@@ -446,7 +491,9 @@ def test_rating_one_book_leaves_its_sibling_alone(api):
     """A rating belongs to one book; rating one must not silently rate the other."""
     api.post("/api/scenario", json={"scenario": SCENARIO})
     run = _run_id(api)
-    rated = api.post(f"/api/runs/{run}/rate", json={"score": 4, "book": "ambush"}).json()
+    rated = api.post(
+        f"/api/runs/{run}/rate", json={"score": 4, "book": "ambush"}
+    ).json()
     assert len(rated) == 1
 
     reopened = api.get(f"/api/runs/{run}").json()["books"]
@@ -457,15 +504,19 @@ def test_rating_one_book_leaves_its_sibling_alone(api):
 
 def test_rating_accepts_a_numeric_book_index(api):
     api.post("/api/scenario", json={"scenario": SCENARIO})
-    rated = api.post(f"/api/runs/{_run_id(api)}/rate", json={"score": 3, "book": "2"}).json()
+    rated = api.post(
+        f"/api/runs/{_run_id(api)}/rate", json={"score": 3, "book": "2"}
+    ).json()
     assert len(rated) == 1
     assert rated[0]["index"] == 2
 
 
 def test_rating_records_notes_and_outcome(api):
     api.post("/api/scenario", json={"scenario": SCENARIO})
-    rated = api.post(f"/api/runs/{_run_id(api)}/rate",
-                     json={"score": 5, "notes": "won the fight", "outcome": "won"}).json()
+    rated = api.post(
+        f"/api/runs/{_run_id(api)}/rate",
+        json={"score": 5, "notes": "won the fight", "outcome": "won"},
+    ).json()
     assert rated[0]["rating"]["notes"] == "won the fight"
     assert rated[0]["rating"]["outcome"] == "won"
 
@@ -480,7 +531,9 @@ def test_rating_score_is_range_checked(api, score):
 def test_rating_an_unknown_book_is_404(api):
     """The error must list the real book names, or the caller cannot correct itself."""
     api.post("/api/scenario", json={"scenario": SCENARIO})
-    response = api.post(f"/api/runs/{_run_id(api)}/rate", json={"score": 5, "book": "wrong publication"})
+    response = api.post(
+        f"/api/runs/{_run_id(api)}/rate", json={"score": 5, "book": "wrong publication"}
+    )
     assert response.status_code == 404
 
 
@@ -505,8 +558,9 @@ def test_a_replayed_run_reports_its_id(api):
 def test_a_run_id_rates_the_run_it_names(api):
     """The id from the generation is the one the rate endpoint accepts."""
     body = api.post("/api/scenario", json={"scenario": SCENARIO}).json()
-    rated = api.post(f"/api/runs/{body['run_id']}/rate",
-                     json={"score": 4, "book": "1"}).json()
+    rated = api.post(
+        f"/api/runs/{body['run_id']}/rate", json={"score": 4, "book": "1"}
+    ).json()
     assert len(rated) == 1
     assert rated[0]["rating"]["score"] == 4
 
@@ -620,10 +674,13 @@ def test_contextual_explains_a_fragment_selected_from_prose(api, monkeypatch):
 
     # The surrounding sentence reaches the prompt, which is what lets the model read
     # "2 beams" as the Eldritch Blast beams rather than two beams of anything.
-    with_context = api.get("/api/rules/contextual", params={
-        "selected_text": "the beams at level 5",
-        "context": "Eldritch Blast creates two beams at level 5.",
-    })
+    with_context = api.get(
+        "/api/rules/contextual",
+        params={
+            "selected_text": "the beams at level 5",
+            "context": "Eldritch Blast creates two beams at level 5.",
+        },
+    )
     assert with_context.status_code == 200
     assert "WHERE THE SELECTED TEXT APPEARS" in prompts[1]
     assert "Eldritch Blast creates two beams" in prompts[1]
@@ -638,7 +695,9 @@ def test_contextual_rejects_a_selection_rooted_in_no_srd_vocabulary(api, monkeyp
     """
 
     def fail_invoke(*args, **kwargs):
-        raise AssertionError("the model must not be called for an unanswerable selection")
+        raise AssertionError(
+            "the model must not be called for an unanswerable selection"
+        )
 
     monkeypatch.setattr("backend.libs.llm.invoke", fail_invoke)
     response = api.get("/api/rules/contextual", params={"selected_text": "Rust Metal"})
@@ -648,7 +707,10 @@ def test_contextual_rejects_a_selection_rooted_in_no_srd_vocabulary(api, monkeyp
 
 def test_contextual_requires_a_selection(api):
     """An empty selection is the caller's request being wrong, not a rules gap."""
-    assert api.get("/api/rules/contextual", params={"selected_text": ""}).status_code == 422
+    assert (
+        api.get("/api/rules/contextual", params={"selected_text": ""}).status_code
+        == 422
+    )
     assert api.get("/api/rules/contextual").status_code == 422
 
 
@@ -671,7 +733,9 @@ def test_a_contextual_answer_is_cached_under_the_selection(api, monkeypatch):
     assert first["from_cache"] is False
     assert first["source"] == "rules-inferred"
 
-    second = api.get("/api/rules/contextual", params={"selected_text": "2 beams"}).json()
+    second = api.get(
+        "/api/rules/contextual", params={"selected_text": "2 beams"}
+    ).json()
     assert second["from_cache"] is True
     assert second["source"] == "rules-inferred"
     assert second["answer"] == first["answer"]
@@ -707,8 +771,12 @@ def test_character_missing_is_404(tmp_path, monkeypatch):
         raise characters.CharacterNotFound(f"No character sheet called '{name}'.")
 
     monkeypatch.setattr(characters, "load_character_data", missing)
-    app = create_app(vector_db=FakeDB(), backend=FakeServiceLLM(),
-                     character_name="ghost", cache_dir=str(tmp_path / "cache"))
+    app = create_app(
+        vector_db=FakeDB(),
+        backend=FakeServiceLLM(),
+        character_name="ghost",
+        cache_dir=str(tmp_path / "cache"),
+    )
     response = TestClient(app).get("/api/character")
     assert response.status_code == 404
     assert "ghost" in response.json()["detail"]
@@ -716,11 +784,17 @@ def test_character_missing_is_404(tmp_path, monkeypatch):
 
 def test_health_still_answers_when_no_character_loads(tmp_path, monkeypatch):
     """Liveness must not depend on a character: a client polls this to know we are up."""
-    monkeypatch.setattr(characters, "load_character_data",
-                        lambda name, **kw: (_ for _ in ()).throw(
-                            characters.CharacterNotFound("none")))
-    app = create_app(vector_db=FakeDB(), backend=FakeServiceLLM(),
-                     character_name="ghost", cache_dir=str(tmp_path / "cache"))
+    monkeypatch.setattr(
+        characters,
+        "load_character_data",
+        lambda name, **kw: (_ for _ in ()).throw(characters.CharacterNotFound("none")),
+    )
+    app = create_app(
+        vector_db=FakeDB(),
+        backend=FakeServiceLLM(),
+        character_name="ghost",
+        cache_dir=str(tmp_path / "cache"),
+    )
     body = TestClient(app).get("/api/health").json()
     assert body["status"] == "ok"
     assert body["character"] is None
@@ -824,6 +898,7 @@ def test_a_missing_sheet_does_not_break_the_spell_lookup(api, monkeypatch):
     A sheet that cannot be read must not turn a working spell lookup into a 404 - the spell
     is still quotable, it just cannot be contextualised.
     """
+
     def missing(name, **kwargs):
         raise characters.CharacterNotFound(f"No character sheet at '{name}.yaml'.")
 
@@ -849,7 +924,9 @@ def test_a_contextualised_note_is_cached_across_requests(api, monkeypatch):
     monkeypatch.setattr("backend.libs.llm.invoke", counting)
     first = api.get("/api/spell", params={"name": "Booming Blade"}).json()
     second = api.get("/api/spell", params={"name": "Booming Blade"}).json()
-    assert first["scaling"] == second["scaling"] == "extra 1d8 thunder damage on hit (L5)"
+    assert (
+        first["scaling"] == second["scaling"] == "extra 1d8 thunder damage on hit (L5)"
+    )
     assert len(calls) == 1
 
 
@@ -925,12 +1002,16 @@ def test_contextual_attaches_the_documents_it_is_given(api, monkeypatch):
 
     monkeypatch.setattr("backend.libs.llm.invoke", fake_invoke)
 
-    selection = ("If Repelling Blast misses, Thorn Whip is a 30-ft melee spell attack "
-                 "for 2d6")
-    body = api.get("/api/rules/contextual", params={
-        "selected_text": selection,
-        "document": ["Thorn Whip", "Repelling Blast"],
-    }).json()
+    selection = (
+        "If Repelling Blast misses, Thorn Whip is a 30-ft melee spell attack " "for 2d6"
+    )
+    body = api.get(
+        "/api/rules/contextual",
+        params={
+            "selected_text": selection,
+            "document": ["Thorn Whip", "Repelling Blast"],
+        },
+    ).json()
 
     # The spell's own text is in the prompt, not just its name.
     assert "MELEE SPELL ATTACK" in prompts[0].upper()
@@ -938,7 +1019,9 @@ def test_contextual_attaches_the_documents_it_is_given(api, monkeypatch):
     assert body["attachments"] == ["Thorn Whip", "Repelling Blast"]
 
 
-def test_contextual_resolves_names_from_the_selection_when_none_are_given(api, monkeypatch):
+def test_contextual_resolves_names_from_the_selection_when_none_are_given(
+    api, monkeypatch
+):
     """A caller that sends only the selection still gets the documents.
 
     The UI resolves the mentions itself so the attached list matches the links the reader was
@@ -952,15 +1035,20 @@ def test_contextual_resolves_names_from_the_selection_when_none_are_given(api, m
 
     monkeypatch.setattr("backend.libs.llm.invoke", fake_invoke)
 
-    body = api.get("/api/rules/contextual", params={
-        "selected_text": "Thorn Whip is a 30-ft melee spell attack",
-    }).json()
+    body = api.get(
+        "/api/rules/contextual",
+        params={
+            "selected_text": "Thorn Whip is a 30-ft melee spell attack",
+        },
+    ).json()
 
     assert body["attachments"] == ["Thorn Whip"]
     assert "1d6" in prompts[0]
 
 
-def test_an_attached_document_rescues_a_selection_the_srd_cannot_answer(api, monkeypatch):
+def test_an_attached_document_rescues_a_selection_the_srd_cannot_answer(
+    api, monkeypatch
+):
     """A sentence built of vocabulary the SRD lacks is answerable when its documents are
     attached.
 
@@ -976,11 +1064,17 @@ def test_an_attached_document_rescues_a_selection_the_srd_cannot_answer(api, mon
 
     selection = "Rust Metal corrodes the plate armour"
     # Unanswerable with nothing attached...
-    assert api.get("/api/rules/contextual",
-                   params={"selected_text": selection}).status_code == 404
+    assert (
+        api.get(
+            "/api/rules/contextual", params={"selected_text": selection}
+        ).status_code
+        == 404
+    )
     # ...and answerable once a document is, because that document is the rule.
-    rescued = api.get("/api/rules/contextual", params={
-        "selected_text": selection, "document": "Mending"})
+    rescued = api.get(
+        "/api/rules/contextual",
+        params={"selected_text": selection, "document": "Mending"},
+    )
     assert rescued.status_code == 200
     assert rescued.json()["attachments"] == ["Mending"]
 
@@ -998,7 +1092,10 @@ def test_contextual_reports_the_documents_a_cached_answer_used(api, monkeypatch)
         return "Answer."
 
     monkeypatch.setattr("backend.libs.llm.invoke", fake_invoke)
-    params = {"selected_text": "Thorn Whip is a melee spell attack", "document": "Thorn Whip"}
+    params = {
+        "selected_text": "Thorn Whip is a melee spell attack",
+        "document": "Thorn Whip",
+    }
 
     first = api.get("/api/rules/contextual", params=params).json()
     assert first["attachments"] == ["Thorn Whip"]
@@ -1049,16 +1146,19 @@ def test_search_echoes_the_filter_clause_it_sent(api):
     The clause is the fastest way to see why, so it is part of the response rather than
     something a caller has to reconstruct.
     """
-    body = api.get("/api/search", params={"query": "", "mode": "text",
-                                          "class": ["Wizard"]}).json()
+    body = api.get(
+        "/api/search", params={"query": "", "mode": "text", "class": ["Wizard"]}
+    ).json()
     assert body["where"] == {"$and": [{"doc_type": "spell"}, {"classes": "Wizard"}]}
     assert body["filters"]["classes"] == ["Wizard"]
 
 
 def test_search_reports_a_class_the_index_never_uses(api):
     """A filter must never widen the search, and the caller is told why it matched nothing."""
-    body = api.get("/api/search", params={"query": "fire", "mode": "vector",
-                                          "class": ["Artificer"]}).json()
+    body = api.get(
+        "/api/search",
+        params={"query": "fire", "mode": "vector", "class": ["Artificer"]},
+    ).json()
     assert body["hits"] == []
     assert "lists that class" in body["note"]
 
@@ -1077,8 +1177,10 @@ def test_search_rejects_a_vector_query_with_nothing_to_embed(api):
 
 
 def test_search_rejects_an_inverted_level_range(api):
-    response = api.get("/api/search", params={"query": "fire", "mode": "text",
-                                              "level_min": 5, "level_max": 2})
+    response = api.get(
+        "/api/search",
+        params={"query": "fire", "mode": "text", "level_min": 5, "level_max": 2},
+    )
     assert response.status_code == 400
 
 
@@ -1113,7 +1215,9 @@ def test_srd_lists_every_vendored_file_with_its_headings(api):
     assert classes["path"] == "context/srd/classes.md"
     # Nested, not flat: the whole point of the tree is that a subclass sits under its class.
     assert classes["headings"][0]["text"] == "Classes"
-    assert any(child["text"] == "Barbarian" for child in classes["headings"][0]["children"])
+    assert any(
+        child["text"] == "Barbarian" for child in classes["headings"][0]["children"]
+    )
 
 
 def test_srd_slugs_are_unique_within_a_document(api):
@@ -1195,9 +1299,13 @@ def test_srd_section_carries_its_ancestry_for_a_breadcrumb(api):
     to disagree.
     """
     body = api.get("/api/srd/rules-glossary", params={"slug": "prone-condition"}).json()
-    assert [c["text"] for c in body["ancestors"]] == ["Rules Glossary", "Rules Definitions"]
+    assert [c["text"] for c in body["ancestors"]] == [
+        "Rules Glossary",
+        "Rules Definitions",
+    ]
     assert [c["slug"] for c in body["ancestors"]] == [
-        "rules-glossary", "rules-definitions",
+        "rules-glossary",
+        "rules-definitions",
     ]
 
 
@@ -1219,8 +1327,9 @@ def test_search_can_be_narrowed_to_the_rulebook(api):
     Without one, a rule is indistinguishable from a spell that has no school and a level of
     0 - and the recommender's pool would be able to admit it.
     """
-    body = api.get("/api/search", params={"query": "", "mode": "text",
-                                          "doc_type": "srd"}).json()
+    body = api.get(
+        "/api/search", params={"query": "", "mode": "text", "doc_type": "srd"}
+    ).json()
     assert [hit["name"] for hit in body["hits"]] == ["Cover"]
     assert body["where"] == {"doc_type": "srd"}
     assert body["hits"][0]["doc_type"] == "srd"
@@ -1228,8 +1337,9 @@ def test_search_can_be_narrowed_to_the_rulebook(api):
 
 
 def test_search_rejects_a_doc_type_it_does_not_have(api):
-    response = api.get("/api/search", params={"query": "fire", "mode": "vector",
-                                              "doc_type": "monster"})
+    response = api.get(
+        "/api/search", params={"query": "fire", "mode": "vector", "doc_type": "monster"}
+    )
     assert response.status_code == 400
     assert "Unknown doc_type" in response.json()["detail"]
 
@@ -1241,8 +1351,9 @@ def test_doc_type_all_reaches_the_rulebook(api):
     overrode it - so the one value that reads as "search everything" returned the narrowest
     set. The symptom was a rules tab that could never find a rule, with no error anywhere.
     """
-    body = api.get("/api/search", params={"query": "", "mode": "text",
-                                          "doc_type": "all"}).json()
+    body = api.get(
+        "/api/search", params={"query": "", "mode": "text", "doc_type": "all"}
+    ).json()
     assert body["where"] is None
     assert {hit["doc_type"] for hit in body["hits"]} == {"spell", "item", "srd"}
     assert "Cover" in {hit["name"] for hit in body["hits"]}
@@ -1297,7 +1408,9 @@ def test_a_class_context_name_is_the_phrase_the_prose_uses(api):
         == "Celestial Patron"
     )
     # The title keeps the whole heading, so a card can show what the file calls itself.
-    assert by_path["context/classes/warlock/base.md"]["title"].startswith("Warlock - base")
+    assert by_path["context/classes/warlock/base.md"]["title"].startswith(
+        "Warlock - base"
+    )
 
 
 def test_class_context_file_returns_the_text_verbatim(api):
@@ -1394,7 +1507,8 @@ def test_a_rulebook_choice_names_the_feature_that_grants_it(api):
     """
     body = api.get("/api/ionas/Agonizing Blast").json()
     assert [crumb["text"] for crumb in body["ancestors"]] == [
-        "Warlock", "Eldritch Invocations",
+        "Warlock",
+        "Eldritch Invocations",
     ]
 
 
@@ -1411,7 +1525,9 @@ def test_an_unknown_rule_in_the_optional_source_is_a_404(api):
     assert "No Such Rule Exists" in response.json()["detail"]
 
 
-def test_the_source_endpoints_report_absence_rather_than_failing(api, tmp_path, monkeypatch):
+def test_the_source_endpoints_report_absence_rather_than_failing(
+    api, tmp_path, monkeypatch
+):
     """An absent optional source is a normal answer, not a fault.
 
     Propagating the route to the library's configured path is what makes this testable at
@@ -1436,6 +1552,7 @@ def test_the_source_endpoints_report_absence_rather_than_failing(api, tmp_path, 
 
 
 # --- streaming over the websocket ---
+
 
 def _collect(ws, until_id: str) -> list[dict]:
     """Read frames until the one that ends ``until_id``, returning them all.
@@ -1540,7 +1657,9 @@ def test_a_failure_on_the_socket_carries_the_http_status(api, monkeypatch):
     """
     monkeypatch.setattr(
         "backend.libs.llm.invoke",
-        lambda *a, **k: (_ for _ in ()).throw(llm.LLMUnavailable("Ollama is not running.")),
+        lambda *a, **k: (_ for _ in ()).throw(
+            llm.LLMUnavailable("Ollama is not running.")
+        ),
     )
     with api.websocket_connect("/api/stream") as ws:
         ws.send_json({"id": "bad", "op": "scenario", "scenario": SCENARIO})
@@ -1568,10 +1687,14 @@ def test_an_unknown_streaming_operation_is_a_400_not_a_crash(api):
 def test_a_refinement_over_the_socket_still_needs_a_stored_run(api):
     """The typed errors the routes map apply unchanged: a 404 is still a 404."""
     with api.websocket_connect("/api/stream") as ws:
-        ws.send_json({
-            "id": "refine", "op": "refine", "scenario": SCENARIO,
-            "question": "what about fire resistance?",
-        })
+        ws.send_json(
+            {
+                "id": "refine",
+                "op": "refine",
+                "scenario": SCENARIO,
+                "question": "what about fire resistance?",
+            }
+        )
         frame = _collect(ws, "refine")[-1]
     assert frame["type"] == "error"
     assert frame["status"] == 404
@@ -1588,7 +1711,10 @@ def test_every_streamed_operation_announces_the_stages_it_promised(api):
         "scenario": {"scenario": SCENARIO},
         "character": {"question": "perception"},
         "rules": {"question": "how does cover work"},
-        "selection": {"selected_text": "2 beams", "context": "Eldritch Blast fires 2 beams."},
+        "selection": {
+            "selected_text": "2 beams",
+            "context": "Eldritch Blast fires 2 beams.",
+        },
     }
     with api.websocket_connect("/api/stream") as ws:
         for index, (op, body) in enumerate(cases.items()):

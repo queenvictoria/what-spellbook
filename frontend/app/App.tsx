@@ -115,7 +115,10 @@ export function App() {
               element={<Navigate to="/history?tab=conversations" replace />}
             />
             <Route path="/search" element={<SearchScreen />} />
-            <Route path="/settings" element={<SettingsScreen />} />
+            <Route path="/settings" element={<Navigate to="/settings/models" replace />} />
+            <Route path="/settings/models" element={<SettingsScreen />} />
+            <Route path="/settings/context" element={<SettingsScreen />} />
+            <Route path="/settings/api" element={<SettingsScreen />} />
             <Route path="*" element={<Navigate to="/scenario" replace />} />
           </Routes>
         )}

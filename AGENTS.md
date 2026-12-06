@@ -320,6 +320,7 @@ For developers working on this project:
 2. **Testing**: Use the provided interfaces as test fixtures
 3. **Documentation**: Keep agent prompts in sync with actual implementation
 4. **Iteration**: Modify system prompts based on user feedback
+5. **Versioning**: Every commit must bump the patch component of the application semver (for example, `1.0.0` → `1.0.1`), including commits that contain only documentation or tooling changes.
 
 ## Context files
 
@@ -1212,6 +1213,13 @@ when another route is active. This keeps their stream listeners and local result
 so returning to the route shows the ongoing draft or completed answer rather than an empty
 screen. Keep this limited to operation-owning screens: mounting history, search and settings
 in the background would change when their data refreshes.
+
+Rules model calls log structured `rules_llm_request` and `rules_llm_response` records with a
+shared request id. The request record contains the exact prompt, retrieved rules and character
+context, conversation history, and actual client model/provider/temperature; the response
+record contains the returned text or a separate failure record. A `rules_llm_cache_hit` means
+the model was not called, so it has no prompt or model settings. These records include user
+text and must stay in the local backend logs.
 
 Six things cost real time, and each is a shape worth recognising:
 

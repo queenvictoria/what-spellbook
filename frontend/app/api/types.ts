@@ -488,6 +488,22 @@ export interface ContextInstall {
   provenance: string
 }
 
+export interface ContextProvenance {
+  url: string
+  provenance: string
+}
+
+export interface ContextAction {
+  source: string
+  status: string
+}
+
+export interface InstalledContext {
+  name: string
+  key: string
+  provenance_url: string | null
+}
+
 export interface SettingsPatch {
   reasoning_provider?: string
   reasoning_model?: string
@@ -525,6 +541,7 @@ export interface LicenceSource {
   licence: string
   licence_url: string
   source_url: string
+  provenance_url: string | null
   attribution: string
   present: boolean
   note: string

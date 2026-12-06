@@ -8,6 +8,7 @@ of its own, and nothing could be listed or read back as a conversation.
 from __future__ import annotations
 
 import json
+import logging
 
 import pytest
 from fastapi.testclient import TestClient
@@ -192,6 +193,79 @@ def test_a_follow_up_is_read_in_context(svc):
 def test_a_first_question_carries_no_history(svc):
     svc.ask_rules("how does cover work")
     assert "EARLIER IN THIS CONVERSATION" not in svc.llm.prompts[-1]
+
+
+def test_rules_model_diagnostics_log_prompt_context_settings_and_response(
+    svc, monkeypatch, caplog
+):
+    retrieved = {
+        "text": "Retrieved 2024 rules text.",
+        "url": "context/srd/playing-the-game.md#cover",
+        "from_cache": False,
+        "passages": [],
+    }
+    monkeypatch.setattr(service.rules, "gather", lambda *args, **kwargs: retrieved)
+    monkeypatch.setattr(service.rules, "save_cached", lambda *args, **kwargs: None)
+    svc.llm.model = "test-rules-model"
+    svc.llm.temperature = 0.25
+
+    with caplog.at_level(logging.INFO):
+        svc.ask_rules("how does cover work")
+
+    events = [
+        json.loads(record.getMessage())
+        for record in caplog.records
+        if record.getMessage().startswith("{")
+    ]
+    request = next(event for event in events if event["event"] == "rules_llm_request")
+    response = next(event for event in events if event["event"] == "rules_llm_response")
+
+    assert request["model"] == "test-rules-model"
+    assert request["temperature"] == 0.25
+    retrieved_preview = request["context"]["retrieved_rules_text"]
+    assert retrieved_preview["preview"] == retrieved["text"][:100]
+    assert retrieved_preview["length"] == len(retrieved["text"])
+    assert request["prompt"]["preview"] == svc.llm.prompts[-1][:100]
+    assert request["prompt"]["length"] == len(svc.llm.prompts[-1])
+    assert request["question"] == "how does cover work"
+    assert response["request_id"] == request["request_id"]
+    assert response["response"] == "Walls give cover."
+
+
+def test_rules_answer_cache_hit_is_logged_as_not_calling_the_model(
+    svc, monkeypatch, caplog
+):
+    retrieved = {
+        "text": "Retrieved 2024 rules text.",
+        "url": "context/srd/playing-the-game.md#cover",
+        "from_cache": True,
+        "passages": [],
+    }
+    monkeypatch.setattr(service.rules, "gather", lambda *args, **kwargs: retrieved)
+    monkeypatch.setattr(
+        service.rules,
+        "load_cached",
+        lambda *args, **kwargs: {
+            "answer": "Previously cached answer.",
+            "answer_source": "rules",
+        },
+    )
+
+    with caplog.at_level(logging.INFO):
+        answer = svc.ask_rules("how does cover work")
+
+    events = [
+        json.loads(record.getMessage())
+        for record in caplog.records
+        if record.getMessage().startswith("{")
+    ]
+    cache_event = next(event for event in events if event["event"] == "rules_llm_cache_hit")
+
+    assert svc.llm.prompts == []
+    assert answer.from_cache is True
+    assert cache_event["model"] is None
+    assert cache_event["prompt"] is None
+    assert cache_event["response"] == answer.answer
 
 
 def test_a_sheet_lookup_is_recorded_too(svc):

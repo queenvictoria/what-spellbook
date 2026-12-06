@@ -431,6 +431,27 @@ class ContextInstallSchema(BaseModel):
     provenance: str
 
 
+class ContextUrlRequest(BaseModel):
+    url: str
+    provenance: str = ""
+
+
+class ContextProvenanceSchema(BaseModel):
+    url: str
+    provenance: str
+
+
+class ContextActionSchema(BaseModel):
+    source: str
+    status: str
+
+
+class InstalledContextSchema(BaseModel):
+    name: str
+    key: str
+    provenance_url: str | None = None
+
+
 class SettingsRequest(BaseModel):
     """The model settings a client is using, pushed so the server can honour them.
 
@@ -777,6 +798,7 @@ class LicenceSourceSchema(BaseModel):
     licence: str
     licence_url: str
     source_url: str
+    provenance_url: str | None = None
     attribution: str
     present: bool
     note: str = ""

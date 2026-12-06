@@ -115,6 +115,14 @@ def test_build_llm_honours_an_ollama_override(monkeypatch, requested, expected_t
     assert client.model == expected_model
 
 
+def test_build_llm_accepts_an_explicit_temperature():
+    client = llm.build_llm(
+        {"LLM_PROVIDER": "ollama", "LLM_MODEL": "qwen3:4b"},
+        temperature=0.17,
+    )
+    assert client.temperature == 0.17
+
+
 def test_build_llm_honours_an_openrouter_override(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-v1-testkey" + "0" * 50)
     monkeypatch.setenv("LLM_MODEL", "openai/gpt-4o-mini")

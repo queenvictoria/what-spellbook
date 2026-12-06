@@ -1,4 +1,5 @@
-import { RefreshCw, TriangleAlert } from 'lucide-react'
+import { Info, RefreshCw, TriangleAlert } from 'lucide-react'
+import { Link } from 'react-router-dom'
 
 import { describeFailure } from '@/lib/errors'
 import { cn } from '@/lib/utils'
@@ -55,14 +56,21 @@ export function ErrorNotice({
           >
             {failure.title}
           </p>
-          <p
-            className={cn(
-              'break-words text-parchment/70',
-              compact ? 'text-xs' : 'text-sm',
+          <div className="flex items-start gap-2">
+            <p className={cn('break-words text-parchment/70', compact ? 'text-xs' : 'text-sm')}>
+              {renderErrorMessage(failure.message)}
+            </p>
+            {failure.providerError && (
+              <details className="relative shrink-0">
+                <summary className="cursor-pointer list-none text-parchment/60" title="Show provider error">
+                  <Info className="h-4 w-4" />
+                </summary>
+                <pre className="absolute right-0 top-6 z-20 max-h-64 w-96 overflow-auto whitespace-pre-wrap rounded-md border border-void-700 bg-void-950 p-3 text-xs text-parchment/80 shadow-xl">
+                  {failure.providerError}
+                </pre>
+              </details>
             )}
-          >
-            {failure.message}
-          </p>
+          </div>
           {showRetry && (
             <Button variant="outline" size="sm" className="mt-2" onClick={onRetry}>
               <RefreshCw className="h-3.5 w-3.5" />
@@ -72,5 +80,20 @@ export function ErrorNotice({
         </div>
       </div>
     </div>
+  )
+}
+
+function renderErrorMessage(message: string) {
+  const marker = '<a href="/settings/models">Settings → Models</a>'
+  const parts = message.split(marker)
+  if (parts.length === 1) return message
+  return (
+    <>
+      {parts[0]}
+      <Link to="/settings/models" className="font-medium text-red-200 underline">
+        Settings → Models
+      </Link>
+      {parts.slice(1).join(marker)}
+    </>
   )
 }

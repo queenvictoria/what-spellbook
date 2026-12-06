@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from . import ionas, rules
+from . import config, ionas, rules
 
 # The attribution sentence CC-BY-4.0 requires, verbatim from context/srd/PROVENANCE.md.
 # Kept as one string rather than assembled from fields: it is a licence requirement, and a
@@ -56,8 +56,8 @@ class Source:
     source_url: str
     attribution: str
     present: bool
-    # What the source is *for*, in one line. A reader who has never heard of the SRD needs
-    # to know why a spellbook app is quoting Wizards of the Coast at them.
+    provenance_url: str | None = None
+    # What the source is *for*, in one line. A reader who has never heard of the SRD needs    # to know why a spellbook app is quoting Wizards of the Coast at them.
     note: str = ""
 
 
@@ -77,6 +77,7 @@ def sources() -> list[Source]:
             licence="CC-BY-4.0",
             licence_url="https://creativecommons.org/licenses/by/4.0/",
             source_url="https://github.com/downfallx/dnd-5e-srd-markdown",
+            provenance_url="/api/context/provenance/srd" if (rules.srd_dir() / "PROVENANCE.md").is_file() else None,
             attribution=SRD_ATTRIBUTION,
             present=rules.srd_dir().is_dir(),
             note=(
@@ -91,6 +92,7 @@ def sources() -> list[Source]:
             licence="GPL-3.0",
             licence_url="https://www.gnu.org/licenses/gpl-3.0.html",
             source_url="https://github.com/IonasPolitis/DnD-Character-Sheet-Helper",
+            provenance_url="/api/context/provenance/ionas-politis" if (config.CONTEXT_DIR_PATH / "DnD-Character-Sheet-Helper.PROVENANCE.md").is_file() else None,
             attribution=(
                 "The optional second rules source is read in place from a checkout of "
                 "DnD Character Sheet Helper by Ionas Politis, licensed GPL-3.0. Its "
