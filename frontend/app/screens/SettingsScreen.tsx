@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
+import { useIndexStatus } from "@/lib/useIndexStatus"
 import { NavLink, useLocation } from "react-router-dom"
 import type { DragEvent } from "react"
 import {
@@ -10,6 +11,7 @@ import {
   Pin,
   RotateCcw,
   Save,
+  LoaderCircle,
   X,
 } from "lucide-react"
 
@@ -65,6 +67,7 @@ import { InstalledContexts } from "./InstalledContexts"
 export function SettingsScreen() {
   const location = useLocation()
   const section = location.pathname.split("/").at(-1) ?? "models"
+  const indexStatus = useIndexStatus()
   const [settings, setSettings] = useState<Settings | null>(null)
   const [error, setError] = useState<unknown>(null)
   const [drafts, setDrafts] = useState<Record<string, string>>({})
@@ -264,6 +267,7 @@ export function SettingsScreen() {
             }
           >
             {name}
+            {indexStatus?.state === "running" && name === "context" && <LoaderCircle className="ml-2 inline h-3 w-3 animate-spin text-violet-300" aria-label="Indexing" />}
           </NavLink>
         ))}
       </nav>

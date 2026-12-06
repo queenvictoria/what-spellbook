@@ -10,7 +10,17 @@ import { ScenarioScreen } from "@/screens/ScenarioScreen"
 import { SearchScreen } from "@/screens/SearchScreen"
 import { SettingsScreen } from "@/screens/SettingsScreen"
 import { cn } from "@/lib/utils"
-import { BookOpen, Clock, GraphStarIcon, Settings, Waypoints, User } from "lucide-react"
+import { useIndexStatus } from "@/lib/useIndexStatus"
+import { usePageTitle } from "@/lib/usePageTitle"
+import {
+  BookOpen,
+  Clock,
+  GraphStarIcon,
+  Settings,
+  Waypoints,
+  User,
+  LoaderCircle,
+} from "lucide-react"
 
 const NAV = [
   { to: "/scenario", label: "Scenario", icon: Waypoints },
@@ -28,6 +38,9 @@ const LONG_OPERATION_SCREENS = [
 
 export function App() {
   const location = useLocation()
+  const indexStatus = useIndexStatus()
+  const indexing = indexStatus?.state === "running"
+  usePageTitle(indexing)
   const persistentPath = LONG_OPERATION_SCREENS.some(
     ({ path }) => path === location.pathname,
   )
@@ -56,7 +69,7 @@ export function App() {
                 }
               >
                 <item.icon className="h-4 w-4" />
-                <span className="hidden sm:inline ml-2">{item.label}</span>
+                <span className="hidden lg:inline ml-2">{item.label}</span>
               </NavLink>
             ))}
             <NavLink
@@ -73,7 +86,7 @@ export function App() {
               }
             >
               <GraphStarIcon className="ml-1 inline h-4 w-4 text-parchment/60 transition-colors group-hover:text-parchment" />
-              <span className="hidden sm:inline">Search</span>
+              <span className="hidden lg:inline">Search</span>
             </NavLink>
             {/* Settings sits after Search, which is pushed right by `ml-auto`, so the two
                 group together at the end rather than splitting the main nav. */}
@@ -91,7 +104,13 @@ export function App() {
               }
             >
               <Settings className="h-4 w-4" />
-              <span className="hidden sm:inline ml-2">Settings</span>
+              <span className="hidden lg:inline ml-2">Settings</span>
+              {indexing && (
+                <LoaderCircle
+                  className="h-3 w-3 animate-spin text-violet-300"
+                  aria-label="Indexing"
+                />
+              )}
             </NavLink>
           </nav>
         </div>
@@ -115,7 +134,10 @@ export function App() {
               element={<Navigate to="/history?tab=conversations" replace />}
             />
             <Route path="/search" element={<SearchScreen />} />
-            <Route path="/settings" element={<Navigate to="/settings/models" replace />} />
+            <Route
+              path="/settings"
+              element={<Navigate to="/settings/models" replace />}
+            />
             <Route path="/settings/models" element={<SettingsScreen />} />
             <Route path="/settings/context" element={<SettingsScreen />} />
             <Route path="/settings/api" element={<SettingsScreen />} />
