@@ -504,7 +504,7 @@ def create_app(
         )
 
     @app.get("/api/models", response_model=list[schemas.ModelCatalogSchema], tags=["settings"])
-    def list_models():
+    def list_models(provider: str | None = Query(default=None), q: str = Query(default="")):
         """Return provider-aware model suggestions without exposing credentials."""
         catalogs = [
             schemas.ModelCatalogSchema(
@@ -534,6 +534,16 @@ def create_app(
             catalogs[1] = catalogs[1].model_copy(
                 update={"available": False, "message": f"Ollama model list unavailable: {error}"},
             )
+        if provider:
+            catalogs = [catalog for catalog in catalogs if catalog.provider == provider]
+        if q.strip():
+            needle = q.casefold()
+            catalogs = [catalog.model_copy(update={
+                "models": [model for model in catalog.models if needle in model.casefold()]
+            }) for catalog in catalogs]
+        for index, catalog in enumerate(catalogs):
+            if catalog.provider == "openrouter":
+                catalogs[index] = catalog.model_copy(update={"models": catalog.models[:10]})
         return catalogs
 
     @app.get("/api/settings", response_model=schemas.SettingsSchema, tags=["settings"])

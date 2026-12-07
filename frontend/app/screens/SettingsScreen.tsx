@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react"
+import { Check as CommandCheck, ChevronsUpDown } from "lucide-react"
 import { useIndexStatus } from "@/lib/useIndexStatus"
 import { NavLink, useLocation } from "react-router-dom"
 import type { DragEvent } from "react"
@@ -36,6 +37,18 @@ import {
 } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Select } from "@/components/ui/select"
+import {
+  Command,
+  CommandEmpty,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "@/components/ui/command"
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover"
 import {
   apiBaseError,
   BUILD_API_BASE,
@@ -326,7 +339,16 @@ export function SettingsScreen() {
                     pinned={pinned.has(field.key)}
                     onChange={(value) => edit(field, value)}
                     onClear={() => edit(field, "")}
-                    suggestions={modelSuggestions(field, modelCatalogs)}
+                    suggestions={modelSuggestions(
+                      field,
+                      modelCatalogs,
+                      drafts[
+                        field.key === "reasoning_model"
+                          ? "reasoning_provider"
+                          : "fast_provider"
+                      ],
+                    )}
+                    modelCatalogs={modelCatalogs}
                   />
                 ))}
               </div>
@@ -774,11 +796,12 @@ function groupFields(fields: SettingField[]): [string, SettingField[]][] {
 function modelSuggestions(
   field: SettingField,
   catalogs: Record<string, string[]>,
+  provider: string | undefined,
 ): string[] {
   if (field.key !== "reasoning_model" && field.key !== "fast_model") return []
-  return Object.values(catalogs)
-    .flat()
-    .filter((model, index, all) => all.indexOf(model) === index)
+  return (catalogs[provider ?? ""] ?? []).filter(
+    (model, index, all) => all.indexOf(model) === index,
+  )
 }
 
 function Field({
@@ -797,8 +820,10 @@ function Field({
   onChange: (value: string) => void
   onClear: () => void
   suggestions: string[]
+  modelCatalogs: Record<string, string[]>
 }) {
   const [revealed, setRevealed] = useState(false)
+  const [open, setOpen] = useState(false)
   // Whether the *server* holds a key, which is the only thing on screen that says one is set:
   // the box is never pre-filled, so an empty box means "no new key", not "no key".
   const held = field.secret ? field.value : null
@@ -860,6 +885,50 @@ function Field({
               </option>
             ))}
           </Select>
+        ) : suggestions.length ? (
+          <Popover open={open} onOpenChange={setOpen}>
+            <PopoverTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                className="w-full min-w-0 justify-between font-mono font-normal"
+              >
+                <span className="min-w-0 truncate">
+                  {value || "Search provider models…"}
+                </span>
+                <ChevronsUpDown className="h-4 w-4 opacity-60" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="start">
+              <Command>
+                <CommandInput
+                  placeholder="Search models…"
+                  value={value}
+                  onValueChange={onChange}
+                />
+                <CommandList>
+                  <CommandEmpty className="py-1.5 px-2 text-xs">
+                    No matching models.
+                  </CommandEmpty>
+                  {suggestions.map((model) => (
+                    <CommandItem
+                      key={model}
+                      value={model}
+                      onSelect={() => {
+                        onChange(model)
+                        setOpen(false)
+                      }}
+                    >
+                      <span className="font-mono text-xs">{model}</span>
+                      {value === model && (
+                        <CommandCheck className="mr-2 h-4 w-4" />
+                      )}
+                    </CommandItem>
+                  ))}
+                </CommandList>
+              </Command>
+            </PopoverContent>
+          </Popover>
         ) : (
           <Input
             id={field.key}

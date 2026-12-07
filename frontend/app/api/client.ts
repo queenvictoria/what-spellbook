@@ -408,7 +408,8 @@ export const api = {
    * The API key comes back masked, never in full — it is the credential the *server* uses,
    * so the response is not a way to read it out of the backend.
    */
-  models: () => request<ModelCatalog[]>('/api/models'),
+  models: (provider?: string, search?: string) =>
+    request<ModelCatalog[]>(`/api/models${query({ provider, q: search })}`),
   settings: () => request<Settings>('/api/settings'),
 
   /**
