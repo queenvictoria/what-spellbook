@@ -82,9 +82,10 @@ export function SettingsScreen() {
   const section = location.pathname.split("/").at(-1) ?? "models"
   const indexStatus = useIndexStatus()
   const [settings, setSettings] = useState<Settings | null>(null)
-  const [modelCatalogs, setModelCatalogs] = useState<Record<string, string[]>>(
-    {},
-  )
+  const [modelCatalogs, setModelCatalogs] = useState<Record<string, string[]>>({})
+  const [modelCosts, setModelCosts] = useState<Record<string, string>>({})
+  const [modelUrls, setModelUrls] = useState<Record<string, string>>({})
+  const [modelSearchLoading, setModelSearchLoading] = useState<Record<string, boolean>>({})
   const [error, setError] = useState<unknown>(null)
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [touched, setTouched] = useState<Record<string, boolean>>({})
@@ -147,14 +148,26 @@ export function SettingsScreen() {
     api
       .models()
       .then((catalogs) => {
-        setModelCatalogs(
-          Object.fromEntries(
-            catalogs.map((catalog) => [catalog.provider, catalog.models]),
-          ),
-        )
+        setModelCatalogs(Object.fromEntries(catalogs.map((catalog) => [catalog.provider, catalog.models])))
+        setModelCosts(catalogs[0]?.costs ?? {})
+        setModelUrls(catalogs[0]?.urls ?? {})
       })
       .catch(() => setModelCatalogs({}))
   }, [section])
+
+  const searchProviderModels = useCallback(async (provider: string, search: string) => {
+    setModelSearchLoading((current) => ({ ...current, [provider]: true }))
+    try {
+      const catalogs = await api.models(provider, search)
+      setModelCatalogs((current) => ({ ...current, [provider]: catalogs[0]?.models ?? [] }))
+      if (provider === "openrouter") {
+        setModelCosts(catalogs[0]?.costs ?? {})
+        setModelUrls(catalogs[0]?.urls ?? {})
+      }
+    } finally {
+      setModelSearchLoading((current) => ({ ...current, [provider]: false }))
+    }
+  }, [])
 
   useEffect(() => {
     if (section !== "context") return
@@ -349,6 +362,11 @@ export function SettingsScreen() {
                       ],
                     )}
                     modelCatalogs={modelCatalogs}
+                  modelSearchLoading={modelSearchLoading}
+                  onSearchModels={searchProviderModels}
+                  provider={drafts[field.key === "reasoning_model" ? "reasoning_provider" : "fast_provider"] ?? ""}
+                  modelCosts={modelCosts}
+                  modelUrls={modelUrls}
                   />
                 ))}
               </div>
@@ -812,6 +830,11 @@ function Field({
   onChange,
   onClear,
   suggestions,
+  modelSearchLoading,
+  onSearchModels,
+  provider,
+  modelCosts,
+  modelUrls,
 }: {
   field: SettingField
   value: string
@@ -821,6 +844,11 @@ function Field({
   onClear: () => void
   suggestions: string[]
   modelCatalogs: Record<string, string[]>
+  modelSearchLoading: Record<string, boolean>
+  onSearchModels: (provider: string, search: string) => void
+  provider: string
+  modelCosts: Record<string, string>
+  modelUrls: Record<string, string>
 }) {
   const [revealed, setRevealed] = useState(false)
   const [open, setOpen] = useState(false)
@@ -904,12 +932,22 @@ function Field({
                 <CommandInput
                   placeholder="Search models…"
                   value={value}
-                  onValueChange={onChange}
+                  onValueChange={(search) => {
+                    onChange(search)
+                    if (provider) onSearchModels(provider, search)
+                  }}
                 />
+                {modelSearchLoading[provider] && (
+                  <div className="flex h-8 items-center justify-center text-xs text-parchment/60">
+                    <LoaderCircle className="h-4 w-4 animate-spin" />
+                  </div>
+                )}
                 <CommandList>
-                  <CommandEmpty className="py-1.5 px-2 text-xs">
-                    No matching models.
-                  </CommandEmpty>
+                  {!modelSearchLoading[provider] && (
+                    <CommandEmpty className="py-1.5 px-2 text-xs">
+                      No matching models.
+                    </CommandEmpty>
+                  )}
                   {suggestions.map((model) => (
                     <CommandItem
                       key={model}
@@ -919,7 +957,10 @@ function Field({
                         setOpen(false)
                       }}
                     >
-                      <span className="font-mono text-xs">{model}</span>
+                      <span className="min-w-0 flex-1 truncate font-mono text-xs">{model}</span>
+                      {provider === "openrouter" && modelCosts[model] && (
+                        <span className="shrink-0 text-[10px] text-parchment/50">{modelCosts[model]}</span>
+                      )}
                       {value === model && (
                         <CommandCheck className="mr-2 h-4 w-4" />
                       )}
@@ -992,6 +1033,9 @@ function Field({
 
       <p className="text-xs text-parchment/50">
         {field.help}
+        {provider === "openrouter" && value && modelUrls[value] && (
+          <> {" "}<a className="text-arcane-300 hover:underline" href={modelUrls[value]} target="_blank" rel="noreferrer">View model on OpenRouter</a></>
+        )}
         {field.problem ? (
           <>
             {" "}

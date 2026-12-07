@@ -234,6 +234,23 @@ Generation scoring should separately track answer correctness, context use, prov
 abstention. Keep this suite isolated from Book of Shadows recommendation scores and record the
 source URL, revision, license, and edition in result JSON.
 
+## Model-role guidance
+
+Use separate evaluation criteria for the two configured model roles:
+
+- **Reasoning model:** full Book of Shadows generation; prioritize legal picks, complete
+  structure, scenario relevance, grounded rules use, and total latency.
+- **Fast model:** one-line spell scaling and contextual notes; prioritize concise correctness,
+  empty-completion rate, and latency. Do not score it with the full recommendation rubric.
+
+Current evidence suggests GPT-5.6 Luna and Gemini 3.5 Flash are strong remote reasoning
+candidates, while Qwen 3 4B is the strongest local reasoning candidate tested. D&D Unified
+1.5B is suitable only for experiments with short D&D prompts: it was quick for one spell but
+slow and weaker on the full task. Qwen 3.5 4B returned HTTP 200 with empty completions across
+the task ladder, so it should not be the fast default until its hidden-reasoning/token-budget
+behavior is fixed. Keep separate token caps for the two roles, and always record the effective
+provider/model because fallback can invalidate a comparison.
+
 ## 2024 SRD QA benchmark
 
 Run the provenance-rich Hugging Face QA benchmark separately from recommendation evals. It

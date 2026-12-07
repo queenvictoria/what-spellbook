@@ -399,6 +399,8 @@ class SettingFieldSchema(BaseModel):
 class ModelCatalogSchema(BaseModel):
     provider: str
     models: list[str] = Field(default_factory=list)
+    costs: dict[str, str] = Field(default_factory=dict)
+    urls: dict[str, str] = Field(default_factory=dict)
     available: bool = True
     message: str | None = None
 

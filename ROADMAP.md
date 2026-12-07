@@ -58,6 +58,7 @@ one place.
 - [x] Highlighting a piece of text should bring up a contextual window with search in it. Search should use RAG to find out what the selected text means in context of the game.
 - [x] Percentage (in timing) shouldn't stop at 99% if the process is running longer.
 - [ ] When showing spells or other information contextualise it to the current character: "Goodbye, Warlock" should be "Goodbye Louis", "Eldritch blast" should show "2 beams (L5)". Use a small fast model for contextualising rules to levels.
+      — **model-role recommendation**: use a high-quality reasoning model for full Book of Shadows generation and a smaller low-latency model for one-line scaling/context notes. Current evidence favors GPT-5.6 Luna or Gemini 3.5 Flash for quality, Qwen 3 4B for a local reasoning default, and D&D Unified 1.5B only for narrow short D&D phrases. Do not use Qwen 3.5 4B as the fast default until its HTTP-200 empty-completion behavior is fixed. Keep separate token caps, latency expectations, and failure metrics for the two roles.
       — **the spell half is done**: `spellstats.scaling()` + `SpellSchema.scaling` render
       "2 beams (L5)" on the card, cached per character and level. The greeting is still
       hard-coded (`cli/app.py` logs "Goodbye, Warlock.").

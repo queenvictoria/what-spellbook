@@ -457,6 +457,8 @@ export interface SettingField {
 export interface ModelCatalog {
   provider: string
   models: string[]
+  costs: Record<string, string>
+  urls: Record<string, string>
   available: boolean
   message: string | null
 }

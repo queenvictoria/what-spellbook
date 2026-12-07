@@ -36,7 +36,9 @@ reused - loading the vector index per request would dominate the response time.
 from __future__ import annotations
 
 import dataclasses
+import json
 import logging
+import os
 import threading
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -147,6 +149,20 @@ def _model_failure(error) -> HTTPException:
             detail={"message": message, "provider_error": provider_error},
         )
     return _error(status, message)
+
+
+def _model_cost_label(item: dict) -> str:
+    pricing = item.get("pricing") or {}
+    prompt = pricing.get("prompt")
+    completion = pricing.get("completion")
+    if prompt is None and completion is None:
+        return ""
+    try:
+        prompt_value = float(prompt or 0) * 1_000_000
+        completion_value = float(completion or 0) * 1_000_000
+        return f"${prompt_value:.2f}/M in · ${completion_value:.2f}/M out"
+    except (TypeError, ValueError):
+        return ""
 
 
 def _run_id(directory) -> str:
@@ -509,8 +525,8 @@ def create_app(
         catalogs = [
             schemas.ModelCatalogSchema(
                 provider="openrouter",
-                models=[config.OPENROUTER_MODEL, "openai/gpt-5.6-luna"],
-                message="Suggestions only; OpenRouter model availability depends on your account.",
+                models=[],
+                message="OpenRouter models are fetched from your account.",
             ),
             schemas.ModelCatalogSchema(
                 provider="ollama",
@@ -519,21 +535,46 @@ def create_app(
             ),
         ]
         try:
-            request = Request(
-                f"{llm.ollama_host().rstrip('/')}/api/tags",
-                headers={"Accept": "application/json"},
-            )
+            openrouter_key = config._clean(os.environ.get("OPENROUTER_API_KEY"))
+            if openrouter_key and config.key_problem("openrouter", openrouter_key) is None:
+                request = Request(
+                    f"{config.OPENROUTER_BASE_URL.rstrip('/')}/models",
+                    headers={"Accept": "application/json", "Authorization": f"Bearer {openrouter_key}"},
+                )
+                with urlopen(request, timeout=10) as response:
+                    payload = json.loads(response.read().decode("utf-8"))
+                entries = [item for item in payload.get("data", [])
+                           if isinstance(item, dict) and isinstance(item.get("id"), str)]
+                models = sorted(item["id"] for item in entries)
+                costs = {
+                    item["id"]: _model_cost_label(item)
+                    for item in entries
+                    if _model_cost_label(item)
+                }
+                urls = {item["id"]: f"https://openrouter.ai/{item['id']}" for item in entries}
+                catalogs[0] = catalogs[0].model_copy(update={"models": models, "costs": costs, "urls": urls})
+            else:
+                catalogs[0] = catalogs[0].model_copy(update={
+                    "available": False, "message": "OpenRouter API key is unavailable."
+                })
+        except (HTTPError, URLError, TimeoutError, OSError, ValueError) as error:
+            catalogs[0] = catalogs[0].model_copy(update={
+                "available": False, "message": f"OpenRouter model list unavailable: {error}"
+            })
+
+        try:
+            request = Request(f"{llm.ollama_host().rstrip('/')}/api/tags",
+                              headers={"Accept": "application/json"})
             with urlopen(request, timeout=3) as response:
-                import json
                 payload = json.loads(response.read().decode("utf-8"))
             installed = [item.get("name") for item in payload.get("models", [])]
-            catalogs[1] = catalogs[1].model_copy(
-                update={"models": sorted(set(catalogs[1].models + [name for name in installed if name]))},
-            )
+            catalogs[1] = catalogs[1].model_copy(update={
+                "models": sorted(set(catalogs[1].models + [name for name in installed if name]))
+            })
         except (HTTPError, URLError, TimeoutError, OSError, ValueError) as error:
-            catalogs[1] = catalogs[1].model_copy(
-                update={"available": False, "message": f"Ollama model list unavailable: {error}"},
-            )
+            catalogs[1] = catalogs[1].model_copy(update={
+                "available": False, "message": f"Ollama model list unavailable: {error}"
+            })
         if provider:
             catalogs = [catalog for catalog in catalogs if catalog.provider == provider]
         if q.strip():

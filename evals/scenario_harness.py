@@ -15,7 +15,16 @@ from pathlib import Path
 import sys
 import time
 
-from backend.libs import cache, characters, config, indexing, llm, prompts, retrieval, spells
+from backend.libs import (
+    cache,
+    characters,
+    config,
+    indexing,
+    llm,
+    prompts,
+    retrieval,
+    spells,
+)
 
 
 @dataclass(frozen=True)
@@ -41,6 +50,7 @@ MODELS = (
     ModelSpec("qwen3.5:4b", "ollama", "qwen3.5:4b"),
     ModelSpec("qwen3:4b", "ollama", "qwen3:4b"),
     ModelSpec("gpt-5.6-luna", "openrouter", "openai/gpt-5.6-luna"),
+    ModelSpec("gpt-6-luna", "openrouter", "openai/gpt-6-luna"),
     ModelSpec("gemini-3.5-flash", "openrouter", "google/gemini-3.5-flash"),
     ModelSpec("minimax-m2.5", "openrouter", "minimax/minimax-m2.5"),
     ModelSpec("qwen3.5-plus", "openrouter", "qwen/qwen3.5-plus-02-15"),
@@ -136,7 +146,9 @@ def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
 
 def _case_input(db, character: dict, case: ScenarioCase) -> dict:
     bucket = retrieval.gather_spell_candidates(
-        db, character=character, query=case.scenario,
+        db,
+        character=character,
+        query=case.scenario,
     )
     if not bucket["cantrips"] and not bucket["rituals"]:
         raise ValueError(
@@ -148,7 +160,9 @@ def _case_input(db, character: dict, case: ScenarioCase) -> dict:
     rule_context = prompts.load_rule_context(character)
     slot_level = characters.max_spell_level(character)
     pool_text = retrieval.format_pool(
-        bucket, slot_level, character=character,
+        bucket,
+        slot_level,
+        character=character,
     )
     spell_text = retrieval.format_full_text(bucket)
     srd_documents = retrieval.gather_srd_context(db, case.scenario)
@@ -164,13 +178,17 @@ def _case_input(db, character: dict, case: ScenarioCase) -> dict:
     )
 
     spell_documents = []
-    for doc in bucket.get("ranked", [])[:config.FULL_TEXT_SPELLS]:
+    for doc in bucket.get("ranked", [])[: config.FULL_TEXT_SPELLS]:
         metadata = doc.metadata
-        spell_documents.append({
-            "name": metadata.get("spell_name") or metadata.get("filename") or "Unknown",
-            "level": metadata.get("level"),
-            "text": doc.page_content,
-        })
+        spell_documents.append(
+            {
+                "name": metadata.get("spell_name")
+                or metadata.get("filename")
+                or "Unknown",
+                "level": metadata.get("level"),
+                "text": doc.page_content,
+            }
+        )
 
     return {
         "id": case.name,
@@ -194,10 +212,12 @@ def _quality_checks(answer: str, case: ScenarioCase, case_input: dict) -> dict:
     parsed = cache.split_answer(answer)
     books = parsed["books"]
     expected_cantrips = min(
-        spells.BOOK_CANTRIP_PICKS, len(case_input["spell_pool"]["cantrips"]),
+        spells.BOOK_CANTRIP_PICKS,
+        len(case_input["spell_pool"]["cantrips"]),
     )
     expected_rituals = min(
-        spells.BOOK_RITUAL_PICKS, len(case_input["spell_pool"]["rituals"]),
+        spells.BOOK_RITUAL_PICKS,
+        len(case_input["spell_pool"]["rituals"]),
     )
     complete_picks = bool(books) and all(
         len(book["picks"]["cantrips"]) == expected_cantrips
@@ -206,9 +226,14 @@ def _quality_checks(answer: str, case: ScenarioCase, case_input: dict) -> dict:
     )
     problems = spells.validate_book_picks(
         answer,
-        [spells.Spell(name=name, filename=name) for name in case_input["spell_pool"]["cantrips"]],
-        [spells.Spell(name=name, filename=name, level=1, is_ritual=True)
-         for name in case_input["spell_pool"]["rituals"]],
+        [
+            spells.Spell(name=name, filename=name)
+            for name in case_input["spell_pool"]["cantrips"]
+        ],
+        [
+            spells.Spell(name=name, filename=name, level=1, is_ritual=True)
+            for name in case_input["spell_pool"]["rituals"]
+        ],
     )
     lowered = answer.casefold()
     return {
@@ -286,41 +311,45 @@ def _summary(runs: list[dict], models: tuple[ModelSpec, ...]) -> list[dict]:
     result = []
     for spec in models:
         model_runs = [run for run in runs if run["model"]["name"] == spec.name]
-        scored = [run["quality_score"] for run in model_runs
-                  if run.get("quality_score") is not None]
-        durations = [run["elapsed_seconds"] for run in model_runs
-                     if run.get("status") == "complete"]
-        result.append({
-            "model": spec.name,
-            "completed": len(durations),
-            "failed": sum(run.get("status") == "error" for run in model_runs),
-            "average_elapsed_seconds": (
-                round(sum(durations) / len(durations), 3) if durations else None
-            ),
-            "average_quality_score": (
-                round(sum(scored) / len(scored), 3) if scored else None
-            ),
-        })
+        scored = [
+            run["quality_score"]
+            for run in model_runs
+            if run.get("quality_score") is not None
+        ]
+        durations = [
+            run["elapsed_seconds"]
+            for run in model_runs
+            if run.get("status") == "complete"
+        ]
+        result.append(
+            {
+                "model": spec.name,
+                "completed": len(durations),
+                "failed": sum(run.get("status") == "error" for run in model_runs),
+                "average_elapsed_seconds": (
+                    round(sum(durations) / len(durations), 3) if durations else None
+                ),
+                "average_quality_score": (
+                    round(sum(scored) / len(scored), 3) if scored else None
+                ),
+            }
+        )
     return result
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _arguments(argv)
     selected_models = [
-        model for model in MODELS
-        if args.model == "all" or model.name == args.model
+        model for model in MODELS if args.model == "all" or model.name == args.model
     ]
     selected_cases = [
-        case for case in SCENARIOS
-        if args.case == "all" or case.name == args.case
+        case for case in SCENARIOS if args.case == "all" or case.name == args.case
     ]
 
     try:
         character = characters.load_character_data(args.character)
         db = indexing.ensure_db()
-        case_inputs = [
-            _case_input(db, character, case) for case in selected_cases
-        ]
+        case_inputs = [_case_input(db, character, case) for case in selected_cases]
     except Exception as error:
         print(f"Could not prepare harness inputs: {error}", file=sys.stderr)
         return 2
@@ -349,18 +378,24 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 setup_error = None
             setup_seconds = round(time.perf_counter() - setup_started, 3)
-            model_details.append({
-                **asdict(spec),
-                "temperature": args.temperature,
-                "client_setup_seconds": setup_seconds,
-                "client_setup_error": setup_error,
-                "actual_client": ({
-                    "provider": llm.client_provider(client),
-                    "model": llm.model_name(client),
-                    "type": type(client).__name__,
-                    "temperature": getattr(client, "temperature", None),
-                } if client is not None else None),
-            })
+            model_details.append(
+                {
+                    **asdict(spec),
+                    "temperature": args.temperature,
+                    "client_setup_seconds": setup_seconds,
+                    "client_setup_error": setup_error,
+                    "actual_client": (
+                        {
+                            "provider": llm.client_provider(client),
+                            "model": llm.model_name(client),
+                            "type": type(client).__name__,
+                            "temperature": getattr(client, "temperature", None),
+                        }
+                        if client is not None
+                        else None
+                    ),
+                }
+            )
 
             for case, case_input in zip(selected_cases, case_inputs, strict=True):
                 print(f"Running {spec.name} on {case.name}...", flush=True)
@@ -384,7 +419,8 @@ def main(argv: list[str] | None = None) -> int:
                     checks = _quality_checks(outcome["response"], case, case_input)
                     run["quality_checks"] = checks
                     run["quality_score"] = round(
-                        sum(item["passed"] for item in checks.values()) / len(checks), 3,
+                        sum(item["passed"] for item in checks.values()) / len(checks),
+                        3,
                     )
                     print(
                         f"  {run['elapsed_seconds']}s; "
@@ -403,7 +439,9 @@ def main(argv: list[str] | None = None) -> int:
                 runs.append(run)
 
     output_path = args.output or (
-        config.CACHE_DIR_PATH / "evals" / "scenario-harness"
+        config.CACHE_DIR_PATH
+        / "evals"
+        / "scenario-harness"
         / f"run-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}.json"
     )
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -423,7 +461,9 @@ def main(argv: list[str] | None = None) -> int:
         ),
     }
     output_fd = os.open(
-        output_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600,
+        output_path,
+        os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+        0o600,
     )
     with os.fdopen(output_fd, "w", encoding="utf-8") as output_file:
         output_path.chmod(0o600)

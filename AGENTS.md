@@ -2324,6 +2324,23 @@ Two traps in wiring it up:
 characters. `prompts.prompt_budget_warning()` exists because overshooting a local
 model's window shows up as an empty reply, not an error.
 
+### Reasoning and fast model roles
+
+The reasoning model writes the complete recommendation and must be judged on legal picks,
+structure, scenario relevance, grounding, and total latency. The fast model writes short
+contextual additions such as spell scaling phrases, so it should be judged on concise-answer
+correctness, empty-completion rate, and time to first/complete response instead of Book of
+Shadows quality. Keep their token caps independent: hidden reasoning tokens count against the
+cap, so a cap sized only for visible text can return HTTP 200 with no text.
+
+Current benchmark guidance: GPT-5.6 Luna and Gemini 3.5 Flash are quality-capable remote
+reasoning candidates; Qwen 3 4B is the best local reasoning candidate tested; D&D Unified 1.5B
+is fast for some short prompts but is inconsistent and slow on the full recommendation. Qwen
+3.5 4B currently returns empty completions in this workload despite HTTP 200, so it is not a
+safe fast default until that behavior is understood. A provider/model selection must record
+the effective model, not only the requested setting, because fallback can otherwise make a
+comparison invalid.
+
 ### Provenance metadata for generated answers
 
 Regular model responses already retain some provenance: the effective model name, the assembled
