@@ -2324,6 +2324,19 @@ Two traps in wiring it up:
 characters. `prompts.prompt_budget_warning()` exists because overshooting a local
 model's window shows up as an empty reply, not an error.
 
+### Provenance metadata for generated answers
+
+Regular model responses already retain some provenance: the effective model name, the assembled
+prompt in run cache records, retrieved document text, and phase timings. When extending this,
+use stable identifiers rather than display labels: hash the canonical prompt/template inputs,
+record the model/provider id, preserve the exact vector row/chunk ids and document ids supplied
+to the model, and include corpus/index/template versions. Latency belongs to the request and
+model-generation record; cost should be provider-reported when available and otherwise be
+explicitly null/estimated rather than invented. A confidence field must be labelled as a
+heuristic or omitted: embedding distance is not confidence and no local response score is a
+probability. Keep secrets and full sensitive prompts out of ordinary logs; cache provenance may
+contain user character data and remains local user data.
+
 ### Model settings UX and provider truth
 
 The settings screen uses `/api/models` for provider-aware model suggestions. OpenRouter entries
@@ -2346,7 +2359,13 @@ question, one spell choice, one Book of Shadows, and the full three-book task. R
 text, and deterministic task checks. A model can be healthy and good at short rules answers
 while refusing the application's multi-book task. Increasing `num_ctx` can make a request
 slower without changing a model-level refusal; do not call that a context fix without a
-successful task result.
+successful task result. The diagnostics support `--repeats N`; repeated Luna runs showed
+roughly 12–14s for a rules question, 3–4s for one spell, 3–6s for one book, and 28–32s for
+three books, all with 100% deterministic checks. A controlled Luna scaling run showed that
+three names-only books took 8.1s, three short books 18.8s, and three full books 32.0s with the
+same large context; minimal context reduced three short books to 11.8s. Treat the full delay as
+prompt processing plus global planning plus visible prose generation, rather than assuming a
+cold-start explanation or multiplying one-book latency by the book count.
 
 For the grappled-ally case, inspect retrieval independently: the recorded top SRD hits have
 included unrelated Ranger features and generic monster Actions rather than Grappled, Cover,

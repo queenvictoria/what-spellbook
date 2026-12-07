@@ -59,6 +59,10 @@ The task suite narrows the failure from a short rules question to the complete a
 ```bash
 # Rules question -> one spell choice -> one book -> full three-book task
 .venv/bin/python -m evals.rollmind_diagnostics --suite task --model rollmind
+
+# Repeat the same ladder to compare cold/warm behavior and latency variance
+.venv/bin/python -m evals.rollmind_diagnostics --suite task --model gpt-5.6-luna --repeats 3
+.venv/bin/python -m evals.rollmind_diagnostics --suite task --model qwen3:4b --repeats 3
 ```
 
 Each task records deterministic non-empty/refusal checks, task-specific structural signals,
@@ -159,13 +163,16 @@ refusal without relying on character-count estimates alone.
 The cross-model task run is recorded in `.cache/evals/rollmind-diagnostics/run-20261207T020002Z.json`.
 The quality score is a deterministic diagnostic signal, not a semantic judge:
 
-| Model            | Rules question |    One spell |     One book |  Three books | Timing pattern                                         |
-| ---------------- | -------------: | -----------: | -----------: | -----------: | ------------------------------------------------------ |
-| RollMind         |   100% / 22.7s | 100% / 10.4s | 100% / 10.5s |  20% / 17.6s | Works on small tasks, fixed refusal on full task       |
-| Qwen 3 4B        |   100% / 15.2s |  100% / 8.8s |  100% / 8.8s |  80% / 14.2s | Best local full-task result in this run                |
-| Qwen 3.5 4B      | empty / 64–69s |  empty / 69s |  empty / 68s |  empty / 38s | HTTP 200 but no visible response                       |
-| D&D Unified 1.5B |   100% / 25.1s |  100% / 3.3s | 100% / 25.4s |  40% / 45.1s | Responds, but long and weaker on full structure        |
-| GPT-5.6 Luna     |   100% / 18.6s |  100% / 5.0s |  100% / 1.8s | 100% / 43.1s | Best task quality; remote latency varies substantially |
+| Model            | Rules question |    One spell |     One book |       Three books | Timing pattern                                         |
+| ---------------- | -------------: | -----------: | -----------: | ----------------: | ------------------------------------------------------ |
+| RollMind         |   100% / 22.7s | 100% / 10.4s | 100% / 10.5s |       20% / 17.6s | Works on small tasks, fixed refusal on full task       |
+| Qwen 3 4B        |   100% / 15.2s |  100% / 8.8s |  100% / 8.8s |       80% / 14.2s | Best local full-task result in this run                |
+| Qwen 3.5 4B      | empty / 64–69s |  empty / 69s |  empty / 68s |       empty / 38s | HTTP 200 but no visible response                       |
+| D&D Unified 1.5B |   100% / 25.1s |  100% / 3.3s | 100% / 25.4s |       40% / 45.1s | Responds, but long and weaker on full structure        |
+| GPT-5.6 Luna     |   100% / 18.6s |  100% / 5.0s |  100% / 1.8s |      100% / 43.1s | Best task quality; remote latency varies substantially |
+| Gemini 3.5 Flash |              — |            — |            — |  **100% / 24.9s** | Fast, complete scenario result                         |
+| MiniMax M2.5     |              — |            — |            — | **100% / 103.6s** | Complete but unsuitable for interactive latency        |
+| Qwen 3.5 Plus    |              — |            — |            — | **100% / 191.3s** | Complete but extremely slow for this workload          |
 
 The Luna-only result is recorded in `.cache/evals/rollmind-diagnostics/run-20261207T021334Z.json`.
 Unlike the earlier invalid run, this test confirmed `OpenRouter (openai/gpt-5.6-luna)` and
@@ -173,7 +180,40 @@ received HTTP 200 responses for all four tasks. The probe currently uses the non
 provider path, so its time-to-first-token field is not meaningful; total elapsed time is
 reliable. The first rules question took 18.6 seconds, while the one-book task took 1.8 seconds.
 
-The result confirms the task-boundary diagnosis. RollMind and D&D Unified can answer small
+A controlled Luna scaling run (`run-20261207T045648Z.json`) separates the costs more clearly:
+
+| Probe                                | Prompt chars | Output chars |   Time | Quality |
+| ------------------------------------ | -----------: | -----------: | -----: | ------: |
+| Full context, one book               |       37,167 |          478 | 12.4 s |     80% |
+| Full context, three names-only books |       37,147 |          418 |  8.1 s |    100% |
+| Full context, three short books      |       37,167 |          857 | 18.8 s |    100% |
+| Full context, three full books       |       39,061 |        5,151 | 32.0 s |    100% |
+| Minimal context, three short books   |        7,157 |          941 | 11.8 s |    100% |
+
+This confirms that three books are not simply three times a one-book call. The full prompt
+processing cost is about 8–12 seconds, while longer output and planning add most of the rest:
+three names-only books took 8.1 seconds, three short books 18.8 seconds, and full prose 32.0
+seconds. Removing most context reduced the short three-book result from 18.8 to 11.8 seconds.
+The original 31.5-second result is therefore expected: it combines a large prompt, global
+three-book selection, and roughly 5,000 characters of generated prose.
+
+A three-repeat Luna run (`run-20261207T044610Z.json`) showed stable task-dependent latency:
+three rules questions took 12.4–14.2 seconds, spell choices 3.4–4.0 seconds, one-book tasks
+2.7–5.9 seconds, and full three-book tasks 28.1–32.2 seconds. Every response passed its
+available deterministic checks. This points to output/reasoning workload and prompt/task shape,
+not a one-off cold start, as the main source of latency. The full task is roughly 8–12 times
+slower than the one-book task, so streaming should improve perceived wait but will not remove
+the underlying generation cost.
+
+The new OpenRouter scenario runs are recorded at:
+
+- `run-20261207T050016Z.json` — Gemini 3.5 Flash, 24.9 seconds, quality 100%
+- `run-20261207T050135Z.json` — MiniMax M2.5, 103.6 seconds, quality 100%
+- `run-20261207T050302Z.json` — Qwen 3.5 Plus, 191.3 seconds, quality 100%
+
+These are one-run results on the same `grappled-ally` scenario and should be treated as
+indicative rather than a cost benchmark. The harness currently records elapsed time and quality
+but not provider price metadata. The result confirms the task-boundary diagnosis. RollMind and D&D Unified can answer small
 D&D or book-shaped prompts, while Qwen 3 and Luna provide useful full-application behavior;
 Qwen 3.5's empty completions are a separate model/runtime issue. The next benchmark improvement is to separate retrieval from generation:
 use the 2024 SRD QA dataset as a provenance-rich rules suite, measure passage/document recall

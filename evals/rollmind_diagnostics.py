@@ -13,6 +13,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import sys
 import time
 from urllib.error import HTTPError, URLError
@@ -79,6 +80,35 @@ class OllamaCheck:
     hypothesis: str
 
 
+def _shorten_output_prompt(prompt: str, books: int, prose: bool = True) -> str:
+    marker = "=== OUTPUT REQUIREMENTS ==="
+    start = prompt.find(marker)
+    if start < 0:
+        return prompt
+    return prompt[:start] + (
+        f"{marker}\nProduce exactly {books} distinct books.\n"
+        "Use the exact delimiters `=== BOOK N ===`.\n"
+        "For each book write `Cantrips:` and `Rituals:` lines with legal names.\n"
+        + ("Write one short sentence after the pick lines.\n" if prose else "Do not write explanations.\n")
+        + "After the books write `=== PAIRINGS ===` and one short sentence.\n"
+    )
+
+
+def _scaling_probes(prompt: str) -> list[Probe]:
+    return [
+        Probe("scaling_full_one_book", "generate", _shorten_output_prompt(prompt, 1), app_recommendation=True,
+              hypothesis="Full application context with one book isolates prompt processing from book count."),
+        Probe("scaling_three_names", "generate", _shorten_output_prompt(prompt, 3, prose=False), app_recommendation=True,
+              hypothesis="Three books with no prose isolates selection/planning from output writing."),
+        Probe("scaling_three_short", "generate", _shorten_output_prompt(prompt, 3), app_recommendation=True,
+              hypothesis="Three books with short prose measures modest output expansion."),
+        Probe("scaling_three_full", "generate", prompt, app_recommendation=True,
+              hypothesis="Current full application prompt baseline."),
+        Probe("scaling_minimal_three", "generate", _shorten_output_prompt(_minimal_context(prompt), 3), app_recommendation=True,
+              hypothesis="Three books after removing retrieved context and character/class material."),
+    ]
+
+
 def _task_probes(prompt: str) -> list[Probe]:
     """Find the smallest application-shaped task that triggers model behavior."""
     return [
@@ -128,7 +158,7 @@ def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--suite",
-        choices=("all", "smoke", "task", "protocol", "context"),
+        choices=("all", "smoke", "task", "scaling", "protocol", "context"),
         default="smoke",
         help="Probe suite to run (default: smoke).",
     )
@@ -172,6 +202,12 @@ def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
         help="Temperature used for each probe (default: 0.3).",
     )
     parser.add_argument(
+        "--repeats",
+        type=int,
+        default=1,
+        help="Repeat each selected probe this many times (default: 1).",
+    )
+    parser.add_argument(
         "--output",
         type=Path,
         help="JSON output path (default: a timestamped file under .cache/evals/).",
@@ -179,7 +215,7 @@ def _arguments(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--probe",
         action="append",
-        choices=PROBE_NAMES,
+        choices=(*PROBE_NAMES, "task_rules_question", "task_spell_choice", "task_one_book", "task_three_books", "scaling_full_one_book", "scaling_three_names", "scaling_three_short", "scaling_three_full", "scaling_minimal_three"),
         help="Run only this probe; repeat to select multiple probes.",
     )
     parser.add_argument(
@@ -641,6 +677,8 @@ def main(argv: list[str] | None = None) -> int:
     probes = (
         _task_probes(case_input["prompt"])
         if args.suite == "task"
+        else _scaling_probes(case_input["prompt"])
+        if args.suite == "scaling"
         else _probes(case_input["prompt"], args.suite)
     )
     if args.probe:
@@ -654,54 +692,59 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 2
         probes = [probe for probe in probes if probe.name in args.probe]
+    if args.repeats < 1:
+        print("--repeats must be at least 1", file=sys.stderr)
+        return 2
     results = []
     for model_spec in selected_models:
         for probe in probes:
-            prompt_chars = len(probe.prompt)
-            entry = {
-                "model": asdict(model_spec),
-                "probe": probe.name,
-                "protocol": probe.protocol,
-                "hypothesis": probe.hypothesis,
-                "temperature": args.temperature,
-                "num_ctx": probe.num_ctx,
-                "prompt_chars": prompt_chars,
-                "prompt_tokens_estimate_chars_div_4": math.ceil(prompt_chars / 4),
-                "status": "not_run",
-                "prompt": probe.prompt,
-            }
-            if not args.dry_run:
-                print(f"Running {model_spec.name}: {probe.name}...", flush=True)
-                try:
-                    client = _new_client(
-                        probe, model_spec, args.temperature,
-                    )
-                    outcome = _stream_response(
-                        client, probe.prompt, probe.protocol,
-                    )
-                except Exception as error:
-                    outcome = {
-                        "status": "error",
-                        "error": {"type": type(error).__name__, "message": str(error)},
-                    }
-                entry.update(outcome)
-                if outcome["status"] == "complete":
-                    checks = _checks(outcome["response"], probe, case, case_input)
-                    entry["quality_checks"] = checks
-                    entry["quality_score"] = round(
-                        sum(item["passed"] for item in checks.values()) / len(checks),
-                        3,
-                    )
+            for repeat in range(1, args.repeats + 1):
+                prompt_chars = len(probe.prompt)
+                entry = {
+                    "model": asdict(model_spec),
+                    "probe": probe.name,
+                    "repeat": repeat,
+                    "protocol": probe.protocol,
+                    "hypothesis": probe.hypothesis,
+                    "temperature": args.temperature,
+                    "num_ctx": probe.num_ctx,
+                    "prompt_chars": prompt_chars,
+                    "prompt_tokens_estimate_chars_div_4": math.ceil(prompt_chars / 4),
+                    "status": "not_run",
+                    "prompt": probe.prompt,
+                }
+                if not args.dry_run:
                     print(
-                        f"  {entry['elapsed_seconds']}s; "
-                        f"quality checks {entry['quality_score']:.0%}; "
-                        f"{outcome['backend_metadata']}",
+                        f"Running {model_spec.name}: {probe.name} "
+                        f"(repeat {repeat}/{args.repeats})...",
                         flush=True,
                     )
-                else:
-                    entry["quality_score"] = None
-                    print(f"  failed: {entry['error']}", flush=True)
-            results.append(entry)
+                    try:
+                        client = _new_client(probe, model_spec, args.temperature)
+                        outcome = _stream_response(client, probe.prompt, probe.protocol)
+                    except Exception as error:
+                        outcome = {
+                            "status": "error",
+                            "error": {"type": type(error).__name__, "message": str(error)},
+                        }
+                    entry.update(outcome)
+                    if outcome["status"] == "complete":
+                        checks = _checks(outcome["response"], probe, case, case_input)
+                        entry["quality_checks"] = checks
+                        entry["quality_score"] = round(
+                            sum(item["passed"] for item in checks.values()) / len(checks),
+                            3,
+                        )
+                        print(
+                            f"  {entry['elapsed_seconds']}s; "
+                            f"quality checks {entry['quality_score']:.0%}; "
+                            f"{outcome['backend_metadata']}",
+                            flush=True,
+                        )
+                    else:
+                        entry["quality_score"] = None
+                        print(f"  failed: {entry['error']}", flush=True)
+                results.append(entry)
 
     output_path = _output_path(args.output)
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -712,6 +755,7 @@ def main(argv: list[str] | None = None) -> int:
             "schema_version": 1,
             "created_at": datetime.now(timezone.utc).isoformat(),
             "suite": args.suite,
+            "repeats": args.repeats,
             "ollama_host": args.ollama_host,
             "smoke_checks": smoke_results,
             "case": case.name,

@@ -41,6 +41,9 @@ MODELS = (
     ModelSpec("qwen3.5:4b", "ollama", "qwen3.5:4b"),
     ModelSpec("qwen3:4b", "ollama", "qwen3:4b"),
     ModelSpec("gpt-5.6-luna", "openrouter", "openai/gpt-5.6-luna"),
+    ModelSpec("gemini-3.5-flash", "openrouter", "google/gemini-3.5-flash"),
+    ModelSpec("minimax-m2.5", "openrouter", "minimax/minimax-m2.5"),
+    ModelSpec("qwen3.5-plus", "openrouter", "qwen/qwen3.5-plus-02-15"),
     ModelSpec(
         "dnd-unified-1.5b",
         "ollama",
