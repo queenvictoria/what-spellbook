@@ -1,20 +1,7 @@
 import { useCallback, useEffect, useState } from "react"
-import { Check as CommandCheck, ChevronsUpDown } from "lucide-react"
 import { useIndexStatus } from "@/lib/useIndexStatus"
 import { NavLink, useLocation } from "react-router-dom"
-import type { DragEvent } from "react"
-import {
-  AlertTriangle,
-  Check,
-  Eye,
-  UploadCloud,
-  EyeOff,
-  Pin,
-  RotateCcw,
-  Save,
-  LoaderCircle,
-  X,
-} from "lucide-react"
+import { LoaderCircle, RotateCcw, Save, Check } from "lucide-react"
 
 import { api } from "@/api/client"
 import type {
@@ -25,8 +12,7 @@ import type {
   SettingField,
 } from "@/api/types"
 import { ErrorNotice } from "@/components/ErrorNotice"
-import { ProvenancePopover } from "@/components/ProvenancePopover"
-import { Badge } from "@/components/ui/badge"
+import { Resolved, Row } from "@/components/settings/SettingsField"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -35,33 +21,18 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
-import { Input } from "@/components/ui/input"
-import { Select } from "@/components/ui/select"
 import {
-  Command,
-  CommandEmpty,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command"
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/components/ui/popover"
-import {
-  apiBaseError,
-  BUILD_API_BASE,
   clearModelSettings,
-  hasApiBaseOverride,
-  readApiBase,
   readModelSettings,
-  writeApiBase,
   writeModelSettings,
   type StoredModelSettings,
 } from "@/lib/browserSettings"
 import { cn } from "@/lib/utils"
 import { InstalledContexts } from "./InstalledContexts"
+import { ApiBaseCard } from "@/components/settings/ApiBaseCard"
+import { ContextInstallCard } from "@/components/settings/ContextInstallCard"
+import { SettingsField as Field } from "@/components/settings/SettingsField"
+import { groupFields, modelSuggestions, seed } from "@/lib/settings"
 
 /**
  * Where the app reads its configuration from: this browser.
@@ -82,10 +53,14 @@ export function SettingsScreen() {
   const section = location.pathname.split("/").at(-1) ?? "models"
   const indexStatus = useIndexStatus()
   const [settings, setSettings] = useState<Settings | null>(null)
-  const [modelCatalogs, setModelCatalogs] = useState<Record<string, string[]>>({})
+  const [modelCatalogs, setModelCatalogs] = useState<Record<string, string[]>>(
+    {},
+  )
   const [modelCosts, setModelCosts] = useState<Record<string, string>>({})
   const [modelUrls, setModelUrls] = useState<Record<string, string>>({})
-  const [modelSearchLoading, setModelSearchLoading] = useState<Record<string, boolean>>({})
+  const [modelSearchLoading, setModelSearchLoading] = useState<
+    Record<string, boolean>
+  >({})
   const [error, setError] = useState<unknown>(null)
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [touched, setTouched] = useState<Record<string, boolean>>({})
@@ -148,26 +123,36 @@ export function SettingsScreen() {
     api
       .models()
       .then((catalogs) => {
-        setModelCatalogs(Object.fromEntries(catalogs.map((catalog) => [catalog.provider, catalog.models])))
+        setModelCatalogs(
+          Object.fromEntries(
+            catalogs.map((catalog) => [catalog.provider, catalog.models]),
+          ),
+        )
         setModelCosts(catalogs[0]?.costs ?? {})
         setModelUrls(catalogs[0]?.urls ?? {})
       })
       .catch(() => setModelCatalogs({}))
   }, [section])
 
-  const searchProviderModels = useCallback(async (provider: string, search: string) => {
-    setModelSearchLoading((current) => ({ ...current, [provider]: true }))
-    try {
-      const catalogs = await api.models(provider, search)
-      setModelCatalogs((current) => ({ ...current, [provider]: catalogs[0]?.models ?? [] }))
-      if (provider === "openrouter") {
-        setModelCosts(catalogs[0]?.costs ?? {})
-        setModelUrls(catalogs[0]?.urls ?? {})
+  const searchProviderModels = useCallback(
+    async (provider: string, search: string) => {
+      setModelSearchLoading((current) => ({ ...current, [provider]: true }))
+      try {
+        const catalogs = await api.models(provider, search)
+        setModelCatalogs((current) => ({
+          ...current,
+          [provider]: catalogs[0]?.models ?? [],
+        }))
+        if (provider === "openrouter") {
+          setModelCosts(catalogs[0]?.costs ?? {})
+          setModelUrls(catalogs[0]?.urls ?? {})
+        }
+      } finally {
+        setModelSearchLoading((current) => ({ ...current, [provider]: false }))
       }
-    } finally {
-      setModelSearchLoading((current) => ({ ...current, [provider]: false }))
-    }
-  }, [])
+    },
+    [],
+  )
 
   useEffect(() => {
     if (section !== "context") return
@@ -361,12 +346,17 @@ export function SettingsScreen() {
                           : "fast_provider"
                       ],
                     )}
-                    modelCatalogs={modelCatalogs}
-                  modelSearchLoading={modelSearchLoading}
-                  onSearchModels={searchProviderModels}
-                  provider={drafts[field.key === "reasoning_model" ? "reasoning_provider" : "fast_provider"] ?? ""}
-                  modelCosts={modelCosts}
-                  modelUrls={modelUrls}
+                    modelSearchLoading={modelSearchLoading}
+                    onSearchModels={searchProviderModels}
+                    provider={
+                      drafts[
+                        field.key === "reasoning_model"
+                          ? "reasoning_provider"
+                          : "fast_provider"
+                      ] ?? ""
+                    }
+                    modelCosts={modelCosts}
+                    modelUrls={modelUrls}
                   />
                 ))}
               </div>
@@ -533,229 +523,6 @@ export function SettingsScreen() {
   )
 }
 
-function ContextInstallCard({
-  archive,
-  provenance,
-  provenanceText,
-  contextUrl,
-  previewingProvenance,
-  installing,
-  message,
-  error,
-  onArchive,
-  onProvenance,
-  onProvenanceText,
-  onUrl,
-  onPreview,
-  onInstall,
-}: {
-  archive: File | null
-  provenance: File | null
-  provenanceText: string
-  contextUrl: string
-  previewingProvenance: boolean
-  installing: boolean
-  message: string | null
-  error: unknown
-  onArchive: (file: File | null) => void
-  onProvenance: (file: File | null) => void
-  onProvenanceText: (text: string) => void
-  onUrl: (url: string) => void
-  onPreview: () => void
-  onInstall: (mode: "url" | "files") => void
-}) {
-  const [dragTarget, setDragTarget] = useState<"archive" | "provenance" | null>(
-    null,
-  )
-  const [installMode, setInstallMode] = useState<"url" | "files">("url")
-
-  function choose(target: "archive" | "provenance", file: File | undefined) {
-    if (!file) return
-    if (target === "archive") onArchive(file)
-    else onProvenance(file)
-  }
-
-  function drop(
-    target: "archive" | "provenance",
-    event: DragEvent<HTMLLabelElement>,
-  ) {
-    event.preventDefault()
-    setDragTarget(null)
-    choose(target, event.dataTransfer.files[0])
-  }
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Install context</CardTitle>
-        <CardDescription>
-          Upload a ZIP containing context directories and a matching
-          PROVENANCE.md, or install a generic HTTPS archive. The provenance
-          preview is editable before installation.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <div
-          className="flex gap-1 border-b border-void-800"
-          role="tablist"
-          aria-label="Context installation method"
-        >
-          {(["url", "files"] as const).map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              role="tab"
-              aria-selected={installMode === mode}
-              onClick={() => setInstallMode(mode)}
-              className={cn(
-                "border-b-2 px-3 py-2 text-sm capitalize transition-colors",
-                installMode === mode
-                  ? "border-arcane-400 text-parchment"
-                  : "border-transparent text-parchment/55 hover:text-parchment",
-              )}
-            >
-              {mode === "url" ? "URL" : "Files"}
-            </button>
-          ))}
-        </div>
-        {installMode === "url" && (
-          <div className="space-y-2">
-            <label className="text-sm text-parchment/80">
-              HTTPS repository/archive URL
-            </label>
-            <input
-              className="font-mono text-sm w-full rounded-md border border-void-700 bg-void-950 p-2"
-              value={contextUrl}
-              onChange={(event) => onUrl(event.target.value)}
-              placeholder="https://github.com/owner/repo"
-            />
-            <Button
-              variant="outline"
-              onClick={onPreview}
-              disabled={
-                !contextUrl.trim() || previewingProvenance || installing
-              }
-            >
-              {previewingProvenance
-                ? "Generating provenance…"
-                : "Generate provenance"}
-            </Button>
-            <textarea
-              className="min-h-36 w-full rounded-md border border-void-700 bg-void-950 p-2 text-sm"
-              value={provenanceText}
-              onChange={(event) => onProvenanceText(event.target.value)}
-              placeholder="Generated provenance preview appears here; edit it before installing."
-            />
-          </div>
-        )}
-        {installMode === "files" && (
-          <div className="grid gap-4 sm:grid-cols-2">
-            <DropZone
-              label="Context ZIP"
-              hint="Drop a .zip file here"
-              file={archive}
-              active={dragTarget === "archive"}
-              onDragEnter={() => setDragTarget("archive")}
-              onDragLeave={() => setDragTarget(null)}
-              onDrop={(event) => drop("archive", event)}
-              onChange={(file) => choose("archive", file)}
-              accept=".zip,application/zip"
-            />
-            <DropZone
-              label="PROVENANCE.md"
-              hint="Drop the provenance file here"
-              help={<ProvenancePopover />}
-              file={provenance}
-              active={dragTarget === "provenance"}
-              onDragEnter={() => setDragTarget("provenance")}
-              onDragLeave={() => setDragTarget(null)}
-              onDrop={(event) => drop("provenance", event)}
-              onChange={(file) => choose("provenance", file)}
-              accept=".md,text/markdown,text/plain"
-            />
-          </div>
-        )}
-        {error != null && <ErrorNotice error={error} compact />}
-        {message && <p className="text-sm text-verdant-400">{message}</p>}
-        <Button
-          onClick={() => onInstall(installMode)}
-          disabled={
-            installMode === "url"
-              ? !contextUrl.trim() || !provenanceText.trim()
-              : !archive || !provenance || installing
-          }
-        >
-          {installing ? "Installing…" : "Install context"}
-        </Button>
-      </CardContent>
-    </Card>
-  )
-}
-
-function DropZone({
-  label,
-  hint,
-  help,
-  file,
-  active,
-  onDragEnter,
-  onDragLeave,
-  onDrop,
-  onChange,
-  accept,
-}: {
-  label: string
-  hint: string
-  help?: React.ReactNode
-  file: File | null
-  active: boolean
-  onDragEnter: () => void
-  onDragLeave: () => void
-  onDrop: (event: DragEvent<HTMLLabelElement>) => void
-  onChange: (file: File | undefined) => void
-  accept: string
-}) {
-  return (
-    <label
-      className={cn(
-        "group relative flex min-h-52 cursor-pointer flex-col items-center justify-center rounded-xl",
-        "border-2 border-dashed px-5 py-6 text-center transition-colors",
-        active
-          ? "border-arcane-400 bg-arcane-500/15"
-          : "border-void-700 bg-void-950/30 hover:border-arcane-500/70 hover:bg-arcane-500/5",
-      )}
-      onDragEnter={(event) => {
-        event.preventDefault()
-        onDragEnter()
-      }}
-      onDragOver={(event) => event.preventDefault()}
-      onDragLeave={onDragLeave}
-      onDrop={onDrop}
-    >
-      <input
-        type="file"
-        accept={accept}
-        className="sr-only"
-        onChange={(event) => onChange(event.target.files?.[0])}
-      />
-      <UploadCloud
-        className={cn(
-          "mb-4 h-14 w-14 text-arcane-400 transition-transform",
-          active && "scale-110",
-        )}
-        strokeWidth={1.7}
-      />
-      <span className="text-sm font-medium text-parchment">
-        {file ? file.name : label}
-      </span>
-      {help}
-      <span className="mt-1 text-xs text-parchment/55">
-        {file ? "Click to replace" : hint}
-      </span>
-    </label>
-  )
-}
-
 const NOT_STORED =
   "This browser refused to store the settings, so they apply only until the page is reloaded."
 
@@ -774,450 +541,4 @@ const GROUP_HELP: Record<string, string> = {
     "or a client that failed to construct. A local model, so it needs no key.",
 }
 
-/**
- * The box values to show, given the server's definitions and what this browser stored.
- *
- * A stored value wins over the server's, because the browser is the store of record. Falling
- * back to `resolved` rather than `value` is what makes a fresh browser show what will *actually*
- * run: the environment usually names no provider at all, while the server still resolves one
- * (Ollama, or OpenRouter when it has a key), and a blank dropdown beside a card naming a model
- * reads as two answers to one question.
- *
- * A secret is never seeded: the server only ever sends a mask, and putting that in the field
- * would make the next save write the mask as the key.
- */
-function seed(
-  definitions: Settings,
-  stored: StoredModelSettings,
-): Record<string, string> {
-  return Object.fromEntries(
-    definitions.fields.map((field) => {
-      if (field.secret) return [field.key, ""]
-      const own = stored[field.key as keyof StoredModelSettings]
-      return [field.key, own ?? field.resolved ?? field.value ?? ""]
-    }),
-  )
-}
 
-/** The fields in the order the backend listed them, split by the card they belong in. */
-function groupFields(fields: SettingField[]): [string, SettingField[]][] {
-  const groups: [string, SettingField[]][] = []
-  for (const field of fields) {
-    const last = groups.at(-1)
-    if (last && last[0] === field.group) last[1].push(field)
-    else groups.push([field.group, [field]])
-  }
-  return groups
-}
-
-/** One setting row: label, control, and whether the server pins it. */
-function modelSuggestions(
-  field: SettingField,
-  catalogs: Record<string, string[]>,
-  provider: string | undefined,
-): string[] {
-  if (field.key !== "reasoning_model" && field.key !== "fast_model") return []
-  return (catalogs[provider ?? ""] ?? []).filter(
-    (model, index, all) => all.indexOf(model) === index,
-  )
-}
-
-function Field({
-  field,
-  value,
-  touched,
-  pinned,
-  onChange,
-  onClear,
-  suggestions,
-  modelSearchLoading,
-  onSearchModels,
-  provider,
-  modelCosts,
-  modelUrls,
-}: {
-  field: SettingField
-  value: string
-  touched: boolean
-  pinned: boolean
-  onChange: (value: string) => void
-  onClear: () => void
-  suggestions: string[]
-  modelCatalogs: Record<string, string[]>
-  modelSearchLoading: Record<string, boolean>
-  onSearchModels: (provider: string, search: string) => void
-  provider: string
-  modelCosts: Record<string, string>
-  modelUrls: Record<string, string>
-}) {
-  const [revealed, setRevealed] = useState(false)
-  const [open, setOpen] = useState(false)
-  // Whether the *server* holds a key, which is the only thing on screen that says one is set:
-  // the box is never pre-filled, so an empty box means "no new key", not "no key".
-  const held = field.secret ? field.value : null
-
-  return (
-    <div className="space-y-1.5">
-      <div className="flex flex-wrap items-center gap-2">
-        <label
-          htmlFor={field.key}
-          className="text-sm font-medium text-parchment/90"
-        >
-          {field.label}
-        </label>
-        {pinned && (
-          <Badge
-            tone="radiant"
-            title="Set when this server started, so it outranks this page"
-          >
-            <Pin className="h-3 w-3" />
-            set on the server
-          </Badge>
-        )}
-        {/* A key that is present but cannot work is worse than none: the box looks satisfied
-            and the failure only appears on the next run, as a 401 from the provider. The
-            backend decides which is which, because only it sees the value in full. */}
-        {field.problem ? (
-          <Badge
-            tone="radiant"
-            title={field.problem}
-            className="border-red-400/50 bg-red-500/10 text-red-300"
-          >
-            <AlertTriangle className="h-3 w-3" />
-            key unusable
-          </Badge>
-        ) : (
-          held && (
-            <Badge tone="verdant" title="A key is loaded on the server">
-              <Check className="h-3 w-3" />
-              key set
-            </Badge>
-          )
-        )}
-      </div>
-
-      <div className="flex gap-2">
-        {field.choices ? (
-          <Select
-            id={field.key}
-            value={value}
-            onChange={(event) => onChange(event.target.value)}
-            aria-label={field.label}
-          >
-            {/* An empty value is "no opinion", which is not the same as any provider: it lets
-                the server decide from the key it has, and is what an untouched form holds. */}
-            <option value="">Let the server decide</option>
-            {field.choices.map((choice) => (
-              <option key={choice} value={choice}>
-                {choice}
-              </option>
-            ))}
-          </Select>
-        ) : suggestions.length ? (
-          <Popover open={open} onOpenChange={setOpen}>
-            <PopoverTrigger asChild>
-              <Button
-                type="button"
-                variant="outline"
-                className="w-full min-w-0 justify-between font-mono font-normal"
-              >
-                <span className="min-w-0 truncate">
-                  {value || "Search provider models…"}
-                </span>
-                <ChevronsUpDown className="h-4 w-4 opacity-60" />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align="start">
-              <Command>
-                <CommandInput
-                  placeholder="Search models…"
-                  value={value}
-                  onValueChange={(search) => {
-                    onChange(search)
-                    if (provider) onSearchModels(provider, search)
-                  }}
-                />
-                {modelSearchLoading[provider] && (
-                  <div className="flex h-8 items-center justify-center text-xs text-parchment/60">
-                    <LoaderCircle className="h-4 w-4 animate-spin" />
-                  </div>
-                )}
-                <CommandList>
-                  {!modelSearchLoading[provider] && (
-                    <CommandEmpty className="py-1.5 px-2 text-xs">
-                      No matching models.
-                    </CommandEmpty>
-                  )}
-                  {suggestions.map((model) => (
-                    <CommandItem
-                      key={model}
-                      value={model}
-                      onSelect={() => {
-                        onChange(model)
-                        setOpen(false)
-                      }}
-                    >
-                      <span className="min-w-0 flex-1 truncate font-mono text-xs">{model}</span>
-                      {provider === "openrouter" && modelCosts[model] && (
-                        <span className="shrink-0 text-[10px] text-parchment/50">{modelCosts[model]}</span>
-                      )}
-                      {value === model && (
-                        <CommandCheck className="mr-2 h-4 w-4" />
-                      )}
-                    </CommandItem>
-                  ))}
-                </CommandList>
-              </Command>
-            </PopoverContent>
-          </Popover>
-        ) : (
-          <Input
-            id={field.key}
-            list={suggestions.length ? `${field.key}-suggestions` : undefined}
-            value={value}
-            onChange={(event) => onChange(event.target.value)}
-            // A secret is a password box, but one that can be revealed while typing: the value
-            // is never echoed anywhere else, so hiding it only makes a typo invisible.
-            type={field.secret && !revealed ? "password" : "text"}
-            autoComplete="off"
-            spellCheck={false}
-            placeholder={
-              field.problem
-                ? "No usable key - paste the whole one"
-                : held
-                  ? `Saved: ${held}. Leave empty to keep it.`
-                  : "Not set"
-            }
-            aria-invalid={field.problem !== null}
-            className={cn("font-mono", field.problem && "border-red-400/60")}
-          />
-        )}
-        {suggestions.length > 0 && !field.secret && (
-          <datalist id={`${field.key}-suggestions`}>
-            {suggestions.map((suggestion) => (
-              <option key={suggestion} value={suggestion} />
-            ))}
-          </datalist>
-        )}
-        {field.secret && (
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            aria-label={revealed ? "Hide the key" : "Show the key"}
-            onClick={() => setRevealed((shown) => !shown)}
-          >
-            {revealed ? (
-              <EyeOff className="h-4 w-4" />
-            ) : (
-              <Eye className="h-4 w-4" />
-            )}
-          </Button>
-        )}
-        {/* A set key cannot be removed by emptying the box, because an empty box already means
-            "keep it" - that is what stops a save wiping it. Removing one is an explicit act
-            with its own control, which sends a blank value and nothing else. */}
-        {(held || (field.secret && touched && value !== "")) && (
-          <Button
-            type="button"
-            variant="outline"
-            size="icon"
-            aria-label={`Clear the ${field.label}`}
-            title="Remove the saved key"
-            onClick={onClear}
-          >
-            <X className="h-4 w-4" />
-          </Button>
-        )}
-      </div>
-
-      <p className="text-xs text-parchment/50">
-        {field.help}
-        {provider === "openrouter" && value && modelUrls[value] && (
-          <> {" "}<a className="text-arcane-300 hover:underline" href={modelUrls[value]} target="_blank" rel="noreferrer">View model on OpenRouter</a></>
-        )}
-        {field.problem ? (
-          <>
-            {" "}
-            <span className="text-red-300">{field.problem}</span>
-          </>
-        ) : (
-          held && (
-            <>
-              {" "}
-              A key is in use: <code className="text-parchment/70">{held}</code>
-              .
-            </>
-          )
-        )}
-      </p>
-    </div>
-  )
-}
-
-function Resolved({
-  model,
-  provider,
-}: {
-  model: string | null
-  provider: string | null
-}) {
-  if (!model) return <span className="text-parchment/50">Not resolved</span>
-  return (
-    <span className="flex flex-wrap items-center gap-2">
-      <code className="text-parchment/90">{model}</code>
-      {provider && <Badge tone="arcane">{provider}</Badge>}
-    </span>
-  )
-}
-
-function Row({
-  label,
-  notice,
-  children,
-}: {
-  label: string
-  notice: string | null
-  children: React.ReactNode
-}) {
-  return (
-    <div className="grid grid-cols-[8rem_1fr] items-start gap-4 py-2">
-      <dt className="pt-1 text-parchment/60">{label}</dt>
-      <dd>
-        {children}
-        {notice && <p className="mt-1 text-xs text-radiant-200">{notice}</p>}
-      </dd>
-    </div>
-  )
-}
-
-/**
- * The API address, stored in the browser for the same reason as everything else here.
- *
- * It cannot be pushed anywhere, because it has to be known before a request can be made — which
- * makes it the one setting that only ever exists on this side. A saved value is applied to the
- * next request with no reload, and the connection check is a real request, since that is the
- * only way to know an address works.
- */
-function ApiBaseCard() {
-  const [value, setValue] = useState(() => readApiBase() ?? "")
-  const [override, setOverride] = useState(() => hasApiBaseOverride())
-  const [note, setNote] = useState<string | null>(null)
-  const [checking, setChecking] = useState(false)
-  const [result, setResult] = useState<{ ok: boolean; message: string } | null>(
-    null,
-  )
-
-  const formatError = apiBaseError(value)
-
-  function apply() {
-    if (formatError) return
-    const stored = writeApiBase(value)
-    setOverride(hasApiBaseOverride())
-    setNote(
-      stored
-        ? null
-        : "This browser refused to store the value; it will apply for this session only.",
-    )
-    setResult(null)
-  }
-
-  function reset() {
-    writeApiBase(null)
-    setValue("")
-    setOverride(false)
-    setNote(null)
-    setResult(null)
-  }
-
-  async function check() {
-    setChecking(true)
-    setResult(null)
-    try {
-      const health = await api.health()
-      setResult({
-        ok: true,
-        message: `Reached the API. Model: ${health.model ?? "unknown"}.`,
-      })
-    } catch (e) {
-      setResult({
-        ok: false,
-        message: e instanceof Error ? e.message : String(e),
-      })
-    } finally {
-      setChecking(false)
-    }
-  }
-
-  const dirty = value.trim() !== (readApiBase() ?? "")
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>API address</CardTitle>
-        <CardDescription>
-          Stored in this browser, not on the server — it has to be known before
-          a request can be made, so it cannot be fetched from the API it points
-          at. Leave it empty to use the build's default.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        <div className="flex gap-2">
-          <Input
-            value={value}
-            onChange={(event) => {
-              setNote(null)
-              setValue(event.target.value)
-            }}
-            placeholder={BUILD_API_BASE}
-            spellCheck={false}
-            aria-invalid={formatError !== null}
-            aria-label="API base address"
-          />
-          <Button
-            variant="outline"
-            size="icon"
-            aria-label="Use the default"
-            onClick={reset}
-          >
-            <RotateCcw className="h-4 w-4" />
-          </Button>
-        </div>
-
-        {formatError && <p className="text-xs text-red-300">{formatError}</p>}
-
-        <p className="text-xs text-parchment/50">
-          {override
-            ? "Currently overridden."
-            : "Currently using the build's default."}{" "}
-          Default: <code className="text-parchment/70">{BUILD_API_BASE}</code>
-        </p>
-
-        <div className="flex flex-wrap items-center gap-3">
-          <Button onClick={apply} disabled={!!formatError || !dirty}>
-            <Save className="h-4 w-4" />
-            Apply
-          </Button>
-          {/* A real request, because a syntactically valid address can still be nothing — which
-              is how a typo in this field presents: every screen fails, and the message points
-              at the API rather than at the box that caused it. */}
-          <Button variant="outline" onClick={check} disabled={checking}>
-            {checking ? "Checking…" : "Test connection"}
-          </Button>
-          {note && <span className="text-xs text-radiant-300">{note}</span>}
-        </div>
-
-        {result && (
-          <p
-            className={cn(
-              "text-xs",
-              result.ok ? "text-verdant-400" : "text-red-300",
-            )}
-          >
-            {result.message}
-          </p>
-        )}
-      </CardContent>
-    </Card>
-  )
-}
