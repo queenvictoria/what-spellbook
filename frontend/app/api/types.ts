@@ -454,6 +454,13 @@ export interface SettingField {
  * from the fields alone: a chosen provider falls back to Ollama when the remote one has no
  * key, and a pinned field overrides its box whatever the box says.
  */
+export interface ModelCatalog {
+  provider: string
+  models: string[]
+  available: boolean
+  message: string | null
+}
+
 export interface Settings {
   version: string
   fields: SettingField[]

@@ -69,6 +69,7 @@ export function SettingsScreen() {
   const section = location.pathname.split("/").at(-1) ?? "models"
   const indexStatus = useIndexStatus()
   const [settings, setSettings] = useState<Settings | null>(null)
+  const [modelCatalogs, setModelCatalogs] = useState<Record<string, string[]>>({})
   const [error, setError] = useState<unknown>(null)
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [touched, setTouched] = useState<Record<string, boolean>>({})
@@ -125,6 +126,15 @@ export function SettingsScreen() {
   }, [])
 
   useEffect(load, [load])
+
+  useEffect(() => {
+    if (section !== "models") return
+    api.models()
+      .then((catalogs) => {
+        setModelCatalogs(Object.fromEntries(catalogs.map((catalog) => [catalog.provider, catalog.models])))
+      })
+      .catch(() => setModelCatalogs({}))
+  }, [section])
 
   useEffect(() => {
     if (section !== "context") return
@@ -297,6 +307,7 @@ export function SettingsScreen() {
                   pinned={pinned.has(field.key)}
                   onChange={(value) => edit(field, value)}
                   onClear={() => edit(field, "")}
+                  suggestions={modelSuggestions(field, modelCatalogs)}
                 />
               ))}
 
@@ -740,6 +751,11 @@ function groupFields(fields: SettingField[]): [string, SettingField[]][] {
 }
 
 /** One setting row: label, control, and whether the server pins it. */
+function modelSuggestions(field: SettingField, catalogs: Record<string, string[]>): string[] {
+  if (field.key !== "reasoning_model" && field.key !== "fast_model") return []
+  return Object.values(catalogs).flat().filter((model, index, all) => all.indexOf(model) === index)
+}
+
 function Field({
   field,
   value,
@@ -747,6 +763,7 @@ function Field({
   pinned,
   onChange,
   onClear,
+  suggestions,
 }: {
   field: SettingField
   value: string
@@ -754,6 +771,7 @@ function Field({
   pinned: boolean
   onChange: (value: string) => void
   onClear: () => void
+  suggestions: string[]
 }) {
   const [revealed, setRevealed] = useState(false)
   // Whether the *server* holds a key, which is the only thing on screen that says one is set:
@@ -820,6 +838,7 @@ function Field({
         ) : (
           <Input
             id={field.key}
+            list={suggestions.length ? `${field.key}-suggestions` : undefined}
             value={value}
             onChange={(event) => onChange(event.target.value)}
             // A secret is a password box, but one that can be revealed while typing: the value
@@ -837,6 +856,13 @@ function Field({
             aria-invalid={field.problem !== null}
             className={cn("font-mono", field.problem && "border-red-400/60")}
           />
+        )}
+        {suggestions.length > 0 && !field.secret && (
+          <datalist id={`${field.key}-suggestions`}>
+            {suggestions.map((suggestion) => (
+              <option key={suggestion} value={suggestion} />
+            ))}
+          </datalist>
         )}
         {field.secret && (
           <Button

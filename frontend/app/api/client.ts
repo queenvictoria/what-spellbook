@@ -27,6 +27,7 @@ import type {
   SearchFacetsResponse,
   SearchParams,
   SearchResult,
+  ModelCatalog,
   Settings,
   SettingsPatch,
   Spell,
@@ -407,6 +408,7 @@ export const api = {
    * The API key comes back masked, never in full — it is the credential the *server* uses,
    * so the response is not a way to read it out of the backend.
    */
+  models: () => request<ModelCatalog[]>('/api/models'),
   settings: () => request<Settings>('/api/settings'),
 
   /**

@@ -2324,6 +2324,51 @@ Two traps in wiring it up:
 characters. `prompts.prompt_budget_warning()` exists because overshooting a local
 model's window shows up as an empty reply, not an error.
 
+### Model settings UX and provider truth
+
+The settings screen uses `/api/models` for provider-aware model suggestions. OpenRouter entries
+are suggestions only because the account controls availability; Ollama entries are augmented
+from `/api/tags` when the local server is reachable. Keep model names editable: providers add
+models faster than this app should hard-code them. A selected provider must remain visible in
+the resolved settings card, and provider construction failures should not be mistaken for a
+successful model switch. Do not expose API keys in model catalogs or diagnostics.
+
+### Model diagnostics separate availability, task fit, and retrieval
+
+`evals/rollmind_diagnostics.py` is deliberately staged. Smoke checks call Ollama directly
+(`/api/tags`, `/api/show`, and a tiny `/api/generate`) before loading the Chroma index. The
+RollMind investigation showed all three models were reachable, installed, and able to answer
+`OK`; therefore an application failure is not evidence that Ollama is down.
+
+The incremental task suite is more informative than one full prompt: it tests a short rules
+question, one spell choice, one Book of Shadows, and the full three-book task. Record
+`done_reason`, `prompt_eval_count`, `eval_count`, time to first token, total latency, response
+text, and deterministic task checks. A model can be healthy and good at short rules answers
+while refusing the application's multi-book task. Increasing `num_ctx` can make a request
+slower without changing a model-level refusal; do not call that a context fix without a
+successful task result.
+
+For the grappled-ally case, inspect retrieval independently: the recorded top SRD hits have
+included unrelated Ranger features and generic monster Actions rather than Grappled, Cover,
+and movement/condition rules. Fix retrieval precision before attributing every bad answer to
+the generator. Keep retrieval metrics separate from generation metrics.
+
+### External SRD QA benchmark boundary
+
+The Hugging Face `datapizza-ai-lab/dnd5e-srd-qa` dataset is a small, provenance-rich 2024
+SRD 5.2.1 benchmark: 56 test examples (25 easy, 31 medium), with question, answer, one or
+more passages, source document paths, and character offsets. It is CC BY 4.0 and should be
+attributed to the dataset authors and Wizards of the Coast/SRD 5.2.1. Its answers can contain
+errors, so it is a regression/diagnostic set, not unquestionable ground truth or a training
+corpus.
+
+If integrated, keep it as a separate rules-grounding suite. Pin the dataset revision and
+record the URL, revision, license, and edition in results. Measure passage/document recall
+before generation (including multi-passage coverage), then score answer correctness,
+context utilization, provenance/citation, and abstention independently. Do not mix those
+results with Book of Shadows recommendation scores, and do not copy the external corpus into
+backend application data.
+
 ## Future Enhancements
 
 - **Multi-Agent System**: Separate agents for different subsystems (DM assistant, item finder, etc.)

@@ -70,6 +70,9 @@ one place.
 - [x] Switch to Lucide icons
 - [ ] When switching "tabs" keep the running processes going. eg Scenario planning, question asking. Update the tabs with progress meters.
 - [ ] Let's write evals for the scenario planning
+- [ ] Improve scenario retrieval quality before comparing model outputs: enforce scenario-document relevance, inspect top-k SRD hits, exclude unrelated class/monster sections, and record retrieval precision/recall separately from generation quality. Add regression cases for noisy retrieval such as the grappled-ally scenario, where Ranger features and generic Actions displaced Grappled, Cover and relevant movement/condition rules.
+- [ ] Add an incremental model-task diagnostic suite: compare a short 2024 rules question, one spell choice, one Book of Shadows, and the full multi-book task, recording refusal markers, structural correctness, prompt/evaluation token counts, time to first token, and total latency.
+- [ ] Add a separate 2024 SRD grounding benchmark using the 56-example `datapizza-ai-lab/dnd5e-srd-qa` test set. Pin its revision and attribution, measure passage/document recall before generation, then score numeric/mechanical correctness, context use, provenance, and abstention independently. Keep it separate from recommendation evals and do not treat it as a fine-tuning corpus.
 - [x] Reduce duplication in the display of books: in the scenario view book, title, and spells are all duplicated
 - [x] Replace the model's prose book format with explicit `=== BOOK n ===` sections, so splitting a book no longer relies on heuristics. This also removes the spurious extra "books" the trailing summary produced (`**Book 3 pairs with:**` was read as a fourth book and recited inside the last one).
 - [ ] Clean out the runs stored in the old prose format, and delete the legacy parser and the front end's `withoutBookHeader`/`reasoningOnly` once they are gone.

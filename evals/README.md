@@ -20,6 +20,180 @@ matter of opinion.
 .venv/bin/python -m evals.run --variant all --json /tmp/before.json
 ```
 
+## Scenario/model harness
+
+`scenario_harness.py` compares the local Ollama models against the same real
+character-specific spell pool, class context, retrieved SRD sections, spell documents,
+and `prompts.full_prompt()` used by recommendations. The default matrix is three
+scenarios by three models: RollMind, its base Gemma 3 12B counterpart, and the configured
+Qwen 3.5 4B model.
+
+```bash
+# Assemble and save the real prompts and retrieved context; do not generate answers
+.venv/bin/python -m evals.scenario_harness --dry-run
+
+# Run the full model/scenario matrix at the same temperature
+.venv/bin/python -m evals.scenario_harness --temperature 0.3
+
+# Narrow a run or inspect its prompt/response in the terminal
+.venv/bin/python -m evals.scenario_harness --model rollmind --case grappled-ally
+.venv/bin/python -m evals.scenario_harness --case rust-monster --dry-run --show-prompt
+```
+
+Each model/scenario call records elapsed time, time to first streamed text, response
+throughput, the full response, and deterministic checks for book count, complete pick
+lists, spell-pool eligibility, scenario-keyword relevance, and the known RollMind refusal.
+These checks are a transparent regression signal, **not** a semantic judge of tactical
+quality or rules accuracy. Inspect the saved response for that.
+
+Results default to `.cache/evals/scenario-harness/`, including the full prompt, character
+sheet text, retrieved documents, and responses. Keep that output local: it may contain
+personal character data. `--dry-run` skips generation-model calls, but still uses the real
+index and embedding-backed retrieval. Missing/unavailable models are recorded per matrix
+entry and do not stop the remaining calls.
+
+## RollMind diagnostics
+
+The task suite narrows the failure from a short rules question to the complete application job:
+
+```bash
+# Rules question -> one spell choice -> one book -> full three-book task
+.venv/bin/python -m evals.rollmind_diagnostics --suite task --model rollmind
+```
+
+Each task records deterministic non-empty/refusal checks, task-specific structural signals,
+latency, time to first token, and Ollama prompt/evaluation token counts. The task suite is
+particularly useful for models that answer ordinary rules questions but refuse the application
+workflow.
+
+Start with the cheap smoke suite; it does not load the application index or send the large
+recommendation prompt:
+
+```bash
+# Check that Ollama is reachable, the model is installed, and it answers "OK"
+.venv/bin/python -m evals.rollmind_diagnostics --suite smoke
+
+# Probe another installed model or a non-default Ollama host
+.venv/bin/python -m evals.rollmind_diagnostics --suite smoke --model qwen3:4b
+.venv/bin/python -m evals.rollmind_diagnostics --suite smoke --ollama-host http://127.0.0.1:11434
+```
+
+The smoke result records the HTTP error, completion reason, prompt/evaluation counts, and
+response text. If those pass, continue with the transport and context probes below.
+
+The scenario run on 2026-11-21 captured the same 176-character out-of-domain refusal from
+RollMind for all three ~39–40K-character recommendation prompts. In that run, Qwen 3
+completed the book structure and legal-pick checks, while Qwen 3.5 returned an empty
+completion for every case. The diagnostics below vary one transport or context factor at a
+time to find where RollMind's refusal begins:
+
+```bash
+# Compare the model-card example through plain generation, Gemma turn markers, and chat
+.venv/bin/python -m evals.rollmind_diagnostics --suite protocol
+
+# Test context-block ablations and explicit Ollama context sizes
+.venv/bin/python -m evals.rollmind_diagnostics --suite context
+
+# Run all probes against RollMind and the configured Qwen controls
+.venv/bin/python -m evals.rollmind_diagnostics --suite all --model all
+
+# Inspect the exact prompt variants and retrieved documents without model calls
+.venv/bin/python -m evals.rollmind_diagnostics --suite all --dry-run
+```
+
+The model card's example explicitly wraps a user turn in Gemma tokens. The installed
+RollMind Modelfile template iterates chat messages, whereas the application's configured
+`OllamaLLM` calls Ollama's generate endpoint with a plain prompt string. The protocol suite
+compares the documented short example and the full app prompt over generate, explicit
+Gemma-turn, and chat-message paths. This is a hypothesis to test, not yet a confirmed root
+cause.
+
+The current comparison matrix includes RollMind, Qwen 3.5 4B, Qwen 3 4B, OpenRouter
+`openai/gpt-5.6-luna`, and Ollama `hf.co/mradermacher/dnd-unified-1.5b-GGUF:Q4_K_M`.
+OpenRouter runs require the configured API key and are recorded as per-model failures when
+unavailable.
+
+The context suite compares the full prompt with class rules, SRD context, character sheet,
+and spell descriptions removed individually, then holds the prompt fixed while setting
+`num_ctx` to 8192, 16384, and 32768. Ollama's model metadata reports a 131072-token maximum,
+but that does not establish the context size used by a particular runtime request. Where
+Ollama returns usage data, the output records `prompt_eval_count`, `eval_count`, and timing
+metadata to distinguish a context limit from a generation refusal. The character sheet and
+prompt variants are included in private JSON output under `.cache/evals/`.
+
+The index currently uses `nomic-embed-text` for every answering model. Embeddings select
+which SRD/spell text is supplied; they do not condition the model directly. The saved
+retrieved-document list plus the SRD/spell-text ablations help determine whether bad
+retrieval is contributing, without rebuilding or mutating the user's Chroma index.
+
+### Current evidence
+
+The protocol suite established that RollMind can answer the model-card example through
+plain generation, explicit Gemma turn markers, and chat. The full application prompt
+returned the same refusal through all three paths, so transport formatting alone is not
+the root cause.
+
+The first live context probes narrowed the result further:
+
+| Probe                             | Prompt estimate | `prompt_eval_count` | Result       |
+| --------------------------------- | --------------: | ------------------: | ------------ |
+| Minimal application context       |    ~2.3K tokens |               2,541 | Same refusal |
+| Full prompt with `num_ctx=16,384` |     ~10K tokens |              11,347 | Same refusal |
+
+The runtime context ceiling was therefore a real contributing risk in the original
+request (the default path reported about 4,099 evaluated prompt tokens for a ~10K-token
+prompt), but increasing it does **not** remove the refusal. The hypothesis that context
+truncation is the sole cause is rejected. The remaining high-value experiments are the
+block ablations and a prompt-format/content comparison against the model-card example:
+RollMind appears to reject the application's recommendation task or prompt shape even
+when the full input fits in the runtime context.
+
+`app_minimal_context` is intentionally retained as a control: it shows that reducing
+retrieved context and character/class material does not make this task acceptable to the
+fine-tuned model. `prompt_eval_count` and other Ollama timings are captured for generate
+probes as well as chat probes, so later runs can distinguish truncation from model-level
+refusal without relying on character-count estimates alone.
+
+### Incremental task comparison results
+
+The cross-model task run is recorded in `.cache/evals/rollmind-diagnostics/run-20261207T020002Z.json`.
+The quality score is a deterministic diagnostic signal, not a semantic judge:
+
+| Model            | Rules question |    One spell |     One book |  Three books | Timing pattern                                         |
+| ---------------- | -------------: | -----------: | -----------: | -----------: | ------------------------------------------------------ |
+| RollMind         |   100% / 22.7s | 100% / 10.4s | 100% / 10.5s |  20% / 17.6s | Works on small tasks, fixed refusal on full task       |
+| Qwen 3 4B        |   100% / 15.2s |  100% / 8.8s |  100% / 8.8s |  80% / 14.2s | Best local full-task result in this run                |
+| Qwen 3.5 4B      | empty / 64–69s |  empty / 69s |  empty / 68s |  empty / 38s | HTTP 200 but no visible response                       |
+| D&D Unified 1.5B |   100% / 25.1s |  100% / 3.3s | 100% / 25.4s |  40% / 45.1s | Responds, but long and weaker on full structure        |
+| GPT-5.6 Luna     |   100% / 18.6s |  100% / 5.0s |  100% / 1.8s | 100% / 43.1s | Best task quality; remote latency varies substantially |
+
+The Luna-only result is recorded in `.cache/evals/rollmind-diagnostics/run-20261207T021334Z.json`.
+Unlike the earlier invalid run, this test confirmed `OpenRouter (openai/gpt-5.6-luna)` and
+received HTTP 200 responses for all four tasks. The probe currently uses the non-streaming
+provider path, so its time-to-first-token field is not meaningful; total elapsed time is
+reliable. The first rules question took 18.6 seconds, while the one-book task took 1.8 seconds.
+
+The result confirms the task-boundary diagnosis. RollMind and D&D Unified can answer small
+D&D or book-shaped prompts, while Qwen 3 and Luna provide useful full-application behavior;
+Qwen 3.5's empty completions are a separate model/runtime issue. The next benchmark improvement is to separate retrieval from generation:
+use the 2024 SRD QA dataset as a provenance-rich rules suite, measure passage/document recall
+before calling a model, and keep recommendation-task scores separate.
+
+## 2024 SRD QA benchmark candidate
+
+The Hugging Face dataset [`datapizza-ai-lab/dnd5e-srd-qa`](https://huggingface.co/datasets/datapizza-ai-lab/dnd5e-srd-qa)
+is a separate rules-grounding benchmark, not a replacement for these recommendation cases.
+The inspected revision contains 56 test examples (25 easy and 31 medium), each with a question,
+answer, one or more passages, source document paths, and character offsets. It is derived from
+2024 SRD 5.2.1 and marked CC BY 4.0. Its answers may contain errors, so treat it as a
+provenance-rich regression set rather than unquestionable ground truth.
+
+A future `evals/rules_qa.py` should pin the dataset revision, preserve attribution, and measure
+retrieval before generation: document hit rate, passage/range overlap, and multi-passage recall.
+Generation scoring should separately track answer correctness, context use, provenance, and
+abstention. Keep this suite isolated from Book of Shadows recommendation scores and record the
+source URL, revision, license, and edition in result JSON.
+
 ## Why it is shaped like this
 
 **The cases are real sessions, not inventions.** Several are cases the app used to get
@@ -41,14 +215,14 @@ prints `(dry)` and says so.
 
 ## Variants
 
-| Variant | What it changes |
-| --- | --- |
-| `required` | Nothing - it *is* `backend.libs.prompts`. The baseline. |
-| `treat-as-quoted` | Tells the model to quote, and hides the book's paragraph. |
-| `no-character-context` | Drops the class context, which is most of the prompt. |
-| `no-selection-context` | Drops the book's paragraph; measures whether it helps or distracts. |
-| `no-attachments` | The control: the shape that produced *"the retrieved SRD text does not cover Thorn Whip"*. |
-| `attachments-only` | Drops retrieval entirely; tests whether it buys anything once documents are attached. |
+| Variant                | What it changes                                                                            |
+| ---------------------- | ------------------------------------------------------------------------------------------ |
+| `required`             | Nothing - it _is_ `backend.libs.prompts`. The baseline.                                    |
+| `treat-as-quoted`      | Tells the model to quote, and hides the book's paragraph.                                  |
+| `no-character-context` | Drops the class context, which is most of the prompt.                                      |
+| `no-selection-context` | Drops the book's paragraph; measures whether it helps or distracts.                        |
+| `no-attachments`       | The control: the shape that produced _"the retrieved SRD text does not cover Thorn Whip"_. |
+| `attachments-only`     | Drops retrieval entirely; tests whether it buys anything once documents are attached.      |
 
 Every block a variant switches off is **physically absent** from the prompt it builds -
 `evals/variants.py` assembles from `Blocks` rather than trusting a label. A variant that

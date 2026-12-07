@@ -38,6 +38,8 @@ from __future__ import annotations
 import dataclasses
 import logging
 import threading
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -500,6 +502,39 @@ def create_app(
             pinned=pinned,
             any_pinned=bool(pinned),
         )
+
+    @app.get("/api/models", response_model=list[schemas.ModelCatalogSchema], tags=["settings"])
+    def list_models():
+        """Return provider-aware model suggestions without exposing credentials."""
+        catalogs = [
+            schemas.ModelCatalogSchema(
+                provider="openrouter",
+                models=[config.OPENROUTER_MODEL, "openai/gpt-5.6-luna"],
+                message="Suggestions only; OpenRouter model availability depends on your account.",
+            ),
+            schemas.ModelCatalogSchema(
+                provider="ollama",
+                models=[config.OLLAMA_MODEL, "qwen3:4b", "qwen3.5:4b", "nomic-embed-text"],
+                message="Installed-model discovery requires a reachable Ollama server.",
+            ),
+        ]
+        try:
+            request = Request(
+                f"{llm.ollama_host().rstrip('/')}/api/tags",
+                headers={"Accept": "application/json"},
+            )
+            with urlopen(request, timeout=3) as response:
+                import json
+                payload = json.loads(response.read().decode("utf-8"))
+            installed = [item.get("name") for item in payload.get("models", [])]
+            catalogs[1] = catalogs[1].model_copy(
+                update={"models": sorted(set(catalogs[1].models + [name for name in installed if name]))},
+            )
+        except (HTTPError, URLError, TimeoutError, OSError, ValueError) as error:
+            catalogs[1] = catalogs[1].model_copy(
+                update={"available": False, "message": f"Ollama model list unavailable: {error}"},
+            )
+        return catalogs
 
     @app.get("/api/settings", response_model=schemas.SettingsSchema, tags=["settings"])
     def get_settings():

@@ -396,6 +396,13 @@ class SettingFieldSchema(BaseModel):
     problem: str | None = None
 
 
+class ModelCatalogSchema(BaseModel):
+    provider: str
+    models: list[str] = Field(default_factory=list)
+    available: bool = True
+    message: str | None = None
+
+
 class SettingsSchema(BaseModel):
     """What the settings page needs: the editable names, and the server's fallbacks for them.
 
