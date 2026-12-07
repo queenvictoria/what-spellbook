@@ -18,6 +18,7 @@ Importing this module has no side effects and needs no network.
 from __future__ import annotations
 
 import logging
+import re
 
 from . import characters, config, llm, spells
 
@@ -284,6 +285,49 @@ def format_full_text(bucket: dict, limit: int = config.FULL_TEXT_SPELLS) -> str:
 # scenario turns on (a condition, an action, a rest) without crowding out the spell text.
 SRD_CONTEXT_SECTIONS = 4
 
+# Terms that identify a rule subject in scenario prose. These are intentionally conservative:
+# a generic similarity hit is not useful grounding when it names an unrelated class feature.
+_SCENARIO_RULE_TERMS = {
+    "grapple": ("grapple", "grappled", "grappling"),
+    "cover": ("cover", "half cover", "three-quarters cover", "total cover"),
+    "rest": ("short rest", "long rest", "rest"),
+    "prone": ("prone",),
+    "incapacitated": ("incapacitated",),
+    "movement": ("move", "movement", "speed", "difficult terrain"),
+}
+
+# These are the rule headings we want when a scenario names a concept. Querying them
+# explicitly prevents a generic body mention (for example a class feature that grants cover)
+# from displacing the rule that defines Cover itself.
+_SCENARIO_RULE_HEADINGS = {
+    "grapple": ("grappled", "grappling"),
+    "cover": ("cover",),
+    "rest": ("short rest", "long rest"),
+    "prone": ("prone",),
+    "incapacitated": ("incapacitated",),
+    "movement": ("movement", "speed", "difficult terrain"),
+}
+
+
+def _scenario_rule_terms(query: str) -> set[str]:
+    lowered = query.casefold()
+    return {
+        key for key, phrases in _SCENARIO_RULE_TERMS.items()
+        if any(phrase in lowered for phrase in phrases)
+    }
+
+
+def _rule_relevance(section: dict, terms: set[str]) -> int:
+    heading = str(section.get("name") or "").casefold()
+    text = str(section.get("text") or "").casefold()
+    score = 0
+    for term in terms:
+        if any(phrase in heading for phrase in _SCENARIO_RULE_HEADINGS[term]):
+            score += 6
+        elif any(phrase in text for phrase in _SCENARIO_RULE_TERMS[term]):
+            score += 1
+    return score
+
 
 def gather_srd_context(db, query: str, *, limit: int = SRD_CONTEXT_SECTIONS) -> list[dict]:
     """SRD sections bearing on the scenario, for the recommender's prompt.
@@ -309,10 +353,21 @@ def gather_srd_context(db, query: str, *, limit: int = SRD_CONTEXT_SECTIONS) -> 
 
     if not query.strip():
         return []
+    terms = _scenario_rule_terms(query)
     try:
-        result = search_module.search(
-            db, query, mode="vector", limit=limit, doc_type=spells.DOC_TYPE_SRD,
-        )
+        results = [search_module.search(
+            db, query, mode="vector", limit=max(limit * 4, 12),
+            doc_type=spells.DOC_TYPE_SRD,
+        )]
+        # A paragraph can mention several rules without being the rule that defines them.
+        # Give each named concept a small heading-oriented retrieval lane so Cover and
+        # Grappling are not competing only against the whole scenario embedding.
+        for term in terms:
+            heading_query = " ".join(_SCENARIO_RULE_HEADINGS[term])
+            results.append(search_module.search(
+                db, heading_query, mode="vector", limit=2,
+                doc_type=spells.DOC_TYPE_SRD,
+            ))
     except llm.EmbeddingUnavailable:
         raise
     except Exception as e:
@@ -321,18 +376,47 @@ def gather_srd_context(db, query: str, *, limit: int = SRD_CONTEXT_SECTIONS) -> 
 
     sections: list[dict] = []
     seen: set[tuple[str, str]] = set()
-    for hit in result.hits:
-        key = (hit.document or "", hit.slug or "")
-        if key in seen:
-            continue
-        seen.add(key)
-        sections.append({
-            "name": hit.name,
-            "document": hit.document,
-            "slug": hit.slug,
-            "text": hit.text,
-        })
-    return sections
+    for result in results:
+        for hit in result.hits:
+            key = (hit.document or "", hit.slug or "")
+            if key in seen:
+                continue
+            seen.add(key)
+            sections.append({
+                "name": hit.name,
+                "document": hit.document,
+                "slug": hit.slug,
+                "text": hit.text,
+                "distance": hit.distance,
+                "retrieval_terms": [],
+            })
+
+    terms = _scenario_rule_terms(query)
+    if terms:
+        for section in sections:
+            section["retrieval_terms"] = sorted(
+                term for term in terms
+                if _rule_relevance(section, {term}) > 0
+            )
+        heading_matches = [
+            section for section in sections
+            if any(
+                any(phrase in str(section.get("name") or "").casefold()
+                    for phrase in _SCENARIO_RULE_HEADINGS[term])
+                for term in terms
+            )
+        ]
+        relevant = heading_matches or [
+            section for section in sections if section["retrieval_terms"]
+        ]
+        relevant.sort(
+            key=lambda section: (
+                -_rule_relevance(section, terms),
+                section.get("distance") if section.get("distance") is not None else float("inf"),
+            )
+        )
+        sections = relevant
+    return sections[:limit]
 
 
 def format_srd_context(sections) -> str:

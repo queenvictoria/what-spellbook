@@ -343,7 +343,8 @@ def test_the_srd_context_lane_asks_only_for_rules():
     """The recommender's pool is filtered separately; this lane is grounding, not picks."""
     db = _SrdIndex([_rule_row("Grappled", "rules-glossary", "grappled-condition", "text")])
     retrieval.gather_srd_context(db, "we are grappled")
-    assert db.filters == [{"doc_type": "srd"}]
+    assert db.filters
+    assert all(filter_ == {"doc_type": "srd"} for filter_ in db.filters)
 
 
 def test_the_srd_context_lane_dedupes_sections():

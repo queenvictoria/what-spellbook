@@ -491,8 +491,16 @@ def _stream_response(client, prompt: str, protocol: str) -> dict:
 
     try:
         if llm.client_provider(client) != "ollama":
-            answer = llm.invoke(client, prompt)
-            pieces.append(answer)
+            def on_token(text: str) -> None:
+                nonlocal first_token_at
+                if text and first_token_at is None:
+                    first_token_at = time.perf_counter()
+                if text:
+                    pieces.append(text)
+
+            answer = llm.invoke(client, prompt, on_token=on_token)
+            if not pieces:
+                pieces.append(answer)
         elif protocol == "generate":
             from langchain_core.callbacks import BaseCallbackHandler
 
