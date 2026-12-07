@@ -4,6 +4,7 @@ import { Search as SearchIcon, SlidersHorizontal } from "lucide-react"
 import { api } from "@/api/client"
 import type { SearchFacets, SearchParams, SearchResult } from "@/api/types"
 import { ErrorNotice } from "@/components/ErrorNotice"
+import { ExampleChips } from "@/components/ExampleChips"
 import { SearchResults } from "@/components/SearchResults"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -244,20 +245,13 @@ export function SearchScreen() {
             </label>
           )}
 
-          <div className="flex flex-wrap gap-1">
-            {EXAMPLES.map((example) => (
-              <button
-                key={example}
-                onClick={() => {
-                  setQuery(example)
-                  run({ query: example })
-                }}
-                className="rounded-full border border-void-700 px-2 py-0.5 text-[0.7rem] text-parchment/60 hover:text-parchment"
-              >
-                {example}
-              </button>
-            ))}
-          </div>
+          <ExampleChips
+            examples={EXAMPLES}
+            onSelect={(example) => {
+              setQuery(example)
+              run({ query: example })
+            }}
+          />
 
           {showFilters && (
             <Filters

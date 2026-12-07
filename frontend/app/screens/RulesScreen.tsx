@@ -6,6 +6,7 @@ import { api, ApiError } from "@/api/client"
 import { streamed } from "@/api/stream"
 import type { Answer, SearchResult, Spell } from "@/api/types"
 import { AskBox } from "@/components/AskBox"
+import { ExampleChips } from "@/components/ExampleChips"
 import { ClassContextCard } from "@/components/ClassContextCard"
 import { ErrorNotice } from "@/components/ErrorNotice"
 import { IndexHitsPanel } from "@/components/IndexHits"
@@ -15,6 +16,7 @@ import { SpellCard } from "@/components/SpellCard"
 import { SrdCard } from "@/components/SrdCard"
 import { RulePathLink } from "@/components/RulePathLink"
 import { SrdTree } from "@/components/SrdTree"
+import { RulesFilterPanel } from "@/components/RulesFilterPanel"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { StageProgress } from "@/components/StageProgress"
 import { StreamingPreview } from "@/components/StreamingPreview"
@@ -22,11 +24,10 @@ import { STREAM_STAGE_LABELS } from "@/api/types"
 import { useStreamStages } from "@/lib/useStreamStages"
 import { useDebouncedCallback } from "@/lib/useDebounced"
 import { TYPING_DEBOUNCE_MS } from "@/lib/timing"
-import { useSrdDocuments, useSrdSection, srdHref } from "@/lib/srd"
+import { useSrdDocuments, useSrdSection } from "@/lib/srd"
 import { useAnchorScroll } from "@/lib/ruleDrawer"
 import { useClassContext } from "@/lib/classContext"
 import { filterDocuments, matchList } from "@/lib/srdFilter"
-import type { SrdFilter } from "@/lib/srdFilter"
 
 /**
  * How many index hits the index column lists, rules and spells together.
@@ -55,13 +56,6 @@ const SEARCH_LIMIT = 12
  * away. Calling them rules would overclaim, which is the failure this whole tab is built to
  * avoid.
  */
-function filterTitle(filter: SrdFilter): string {
-  if (filter.matches === 0) return "No heading matches"
-  if (filter.partial)
-    return `${filter.matches} closest heading${filter.matches === 1 ? "" : "s"}`
-  return `${filter.matches} heading${filter.matches === 1 ? "" : "s"} match`
-}
-
 const EXAMPLES = [
   "how does cover work",
   "what happens when you drop prone",
@@ -453,23 +447,16 @@ export function RulesScreen() {
             and the spell index. To ask a question press Enter or the Ask
             button.
           </p>
-          <div className="flex flex-wrap gap-1">
-            {EXAMPLES.map((example) => (
-              <button
-                key={example}
-                onClick={() => {
-                  // Set through `type` so the example is filtered and searched, then asked
-                  // explicitly - the ask is no longer part of typing, and the text is passed
-                  // rather than read from state, which has not been updated yet.
-                  type(example)
-                  askNow(example)
-                }}
-                className="rounded-full border border-void-700 px-2 py-0.5 text-[0.7rem] text-parchment/60 hover:text-parchment"
-              >
-                {example}
-              </button>
-            ))}
-          </div>
+          <ExampleChips
+            examples={EXAMPLES}
+            onSelect={(example) => {
+              // Set through `type` so the example is filtered and searched, then asked
+              // explicitly - the ask is no longer part of typing, and the text is passed
+              // rather than read from state, which has not been updated yet.
+              type(example)
+              askNow(example)
+            }}
+          />
         </CardContent>
       </Card>
 
@@ -569,77 +556,11 @@ export function RulesScreen() {
               name the words, which is deliberately not the number of rows - the rows are
               whole paths, kept so the branch says where a rule lives. */}
           {showFilter && filtered && (
-            <Card className="lg:min-w-0 lg:flex-1">
-              <CardHeader className="flex-row items-center justify-between gap-2">
-                <CardTitle className="text-sm">
-                  <BookOpenIcon className="mr-1 inline h-3.5 w-3.5 align-[-0.15em] text-parchment/60" />
-                  {filterTitle(filtered)}
-                </CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-2 text-xs text-parchment/55">
-                {filtered.unknown.length > 0 && (
-                  <p className="rounded-md border border-radiant-500/40 bg-radiant-500/10 px-2 py-1 text-radiant-400">
-                    No heading contains{" "}
-                    <span className="font-mono">
-                      {filtered.unknown.join('", "')}
-                    </span>
-                    , so nothing was required of it.
-                  </p>
-                )}
-                {filtered.partial && (
-                  <p className="rounded-md border border-radiant-500/40 bg-radiant-500/10 px-2 py-1 text-radiant-400">
-                    No heading names all of{" "}
-                    <span className="font-mono">
-                      {filtered.terms.join('", "')}
-                    </span>
-                    , so these are the closest headings rather than the answer.
-                  </p>
-                )}
-                {filtered.truncated && (
-                  <p className="rounded-md border border-radiant-500/40 bg-radiant-500/10 px-2 py-1 text-radiant-400">
-                    More than {filtered.limit} matched; the first{" "}
-                    {filtered.limit} are shown.
-                  </p>
-                )}
-                {/* Bounded and scrollable: the column sits beside two others, and an
-                    unbounded list would make the row as tall as the whole rulebook. */}
-                <ul className="max-h-[26rem] space-y-0.5 overflow-y-auto pr-1">
-                  {matches.map((match) => (
-                    <li key={`${match.document}:${match.slug}`}>
-                      <a
-                        href={srdHref(match.document, match.slug || null)}
-                        onClick={(event) => {
-                          // Only a plain left click is ours; a modified click is the reader
-                          // asking the browser for a new tab, which is what the href is for.
-                          if (
-                            event.button !== 0 ||
-                            event.metaKey ||
-                            event.ctrlKey ||
-                            event.shiftKey ||
-                            event.altKey
-                          )
-                            return
-                          event.preventDefault()
-                          openSrd(match.document, match.slug || null)
-                        }}
-                        className="block rounded px-1 py-0.5 hover:bg-void-800"
-                        title={match.path.join(" › ")}
-                      >
-                        <span className="block truncate font-medium text-arcane-300">
-                          {match.text}
-                        </span>
-                        {/* The trail, one line, clamped - it is what tells two headings of
-                            the same name apart ("Cover" is a different rule in Rules
-                            Glossary and in Playing the Game). */}
-                        <span className="block truncate text-[0.7rem] text-parchment/35">
-                          {match.path.slice(0, -1).join(" › ")}
-                        </span>
-                      </a>
-                    </li>
-                  ))}
-                </ul>
-              </CardContent>
-            </Card>
+            <RulesFilterPanel
+              filtered={filtered}
+              matches={matches}
+              onOpen={openSrd}
+            />
           )}
 
           {/* The index's own reading, which can return a spell the character could never
