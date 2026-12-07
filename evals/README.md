@@ -234,6 +234,26 @@ Generation scoring should separately track answer correctness, context use, prov
 abstention. Keep this suite isolated from Book of Shadows recommendation scores and record the
 source URL, revision, license, and edition in result JSON.
 
+## 2024 SRD QA benchmark
+
+Run the provenance-rich Hugging Face QA benchmark separately from recommendation evals. It
+pins the dataset revision, uses the existing SRD index, reports document and passage retrieval
+metrics before any generation, and preserves each row's passages, source paths, offsets, and
+reference answer in a mode-600 JSON result. Generation is optional and scored as a separate
+set of model runs; no credentials are written.
+
+```bash
+# Retrieval-only (no model call)
+.venv/bin/python -m evals.rules_qa --config easy --dry-run
+
+# All 56 rows against one configured local/OpenRouter model
+.venv/bin/python -m evals.rules_qa --config all --model qwen3:4b --output rules-qa.json
+```
+
+The dataset is D&D 5.2.1 SRD (2024), CC BY 4.0. The script uses stdlib `urllib`/`json`; the
+pinned revision and source URL are included in every result. Retrieval metrics are not answer
+correctness metrics, and generation output should be reviewed separately.
+
 ## Why it is shaped like this
 
 **The cases are real sessions, not inventions.** Several are cases the app used to get
