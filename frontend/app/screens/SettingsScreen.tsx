@@ -69,7 +69,9 @@ export function SettingsScreen() {
   const section = location.pathname.split("/").at(-1) ?? "models"
   const indexStatus = useIndexStatus()
   const [settings, setSettings] = useState<Settings | null>(null)
-  const [modelCatalogs, setModelCatalogs] = useState<Record<string, string[]>>({})
+  const [modelCatalogs, setModelCatalogs] = useState<Record<string, string[]>>(
+    {},
+  )
   const [error, setError] = useState<unknown>(null)
   const [drafts, setDrafts] = useState<Record<string, string>>({})
   const [touched, setTouched] = useState<Record<string, boolean>>({})
@@ -129,9 +131,14 @@ export function SettingsScreen() {
 
   useEffect(() => {
     if (section !== "models") return
-    api.models()
+    api
+      .models()
       .then((catalogs) => {
-        setModelCatalogs(Object.fromEntries(catalogs.map((catalog) => [catalog.provider, catalog.models])))
+        setModelCatalogs(
+          Object.fromEntries(
+            catalogs.map((catalog) => [catalog.provider, catalog.models]),
+          ),
+        )
       })
       .catch(() => setModelCatalogs({}))
   }, [section])
@@ -277,7 +284,12 @@ export function SettingsScreen() {
             }
           >
             {name}
-            {indexStatus?.state === "running" && name === "context" && <LoaderCircle className="ml-2 inline h-3 w-3 animate-spin text-violet-300" aria-label="Indexing" />}
+            {indexStatus?.state === "running" && name === "context" && (
+              <LoaderCircle
+                className="ml-2 inline h-3 w-3 animate-spin text-violet-300"
+                aria-label="Indexing"
+              />
+            )}
           </NavLink>
         ))}
       </nav>
@@ -298,18 +310,26 @@ export function SettingsScreen() {
                 </p>
               )}
 
-              {fields.map((field) => (
-                <Field
-                  key={field.key}
-                  field={field}
-                  value={drafts[field.key] ?? ""}
-                  touched={touched[field.key] === true}
-                  pinned={pinned.has(field.key)}
-                  onChange={(value) => edit(field, value)}
-                  onClear={() => edit(field, "")}
-                  suggestions={modelSuggestions(field, modelCatalogs)}
-                />
-              ))}
+              <div
+                className={cn(
+                  title === "Models"
+                    ? "space-y-5 grid gap-5 sm:grid-cols-[1fr_2fr]"
+                    : "",
+                )}
+              >
+                {fields.map((field) => (
+                  <Field
+                    key={field.key}
+                    field={field}
+                    value={drafts[field.key] ?? ""}
+                    touched={touched[field.key] === true}
+                    pinned={pinned.has(field.key)}
+                    onChange={(value) => edit(field, value)}
+                    onClear={() => edit(field, "")}
+                    suggestions={modelSuggestions(field, modelCatalogs)}
+                  />
+                ))}
+              </div>
 
               {index === modelGroups.length - 1 && (
                 <>
@@ -751,9 +771,14 @@ function groupFields(fields: SettingField[]): [string, SettingField[]][] {
 }
 
 /** One setting row: label, control, and whether the server pins it. */
-function modelSuggestions(field: SettingField, catalogs: Record<string, string[]>): string[] {
+function modelSuggestions(
+  field: SettingField,
+  catalogs: Record<string, string[]>,
+): string[] {
   if (field.key !== "reasoning_model" && field.key !== "fast_model") return []
-  return Object.values(catalogs).flat().filter((model, index, all) => all.indexOf(model) === index)
+  return Object.values(catalogs)
+    .flat()
+    .filter((model, index, all) => all.indexOf(model) === index)
 }
 
 function Field({
