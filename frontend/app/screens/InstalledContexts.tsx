@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import { LoaderCircle } from "lucide-react"
 import type { ClassContextFile, IndexStatus, LicenceSource } from "@/api/types"
 import { api } from "@/api/client"
 import { apiBase } from "@/lib/browserSettings"
@@ -114,6 +115,11 @@ export function InstalledContexts({
         {error != null && <ErrorNotice error={error} compact />}
         {indexError != null && <ErrorNotice error={indexError} compact />}
         {message && <p className="text-sm text-verdant-400">{message}</p>}
+        {indexStatus === null && (
+          <div className="rounded-md border border-void-800 p-3 text-sm text-parchment/70">
+            <LoaderCircle className="mr-2 inline h-4 w-4 animate-spin text-violet-300" /> Checking search index…
+          </div>
+        )}
         {indexStatus && (
           <div className="rounded-md border border-void-800 p-3">
             {indexStatus.state === "complete" && <p className="mb-3 text-xs text-radiant-200">Reindexing replaces the entire shared index with the currently installed contexts. Existing indexed data will be dropped. The current index remains available until the replacement is ready.</p>}
@@ -142,9 +148,11 @@ export function InstalledContexts({
             <div>
               <div className="flex items-center gap-2">
                 <p className="font-medium text-parchment/90">{source.name}</p>
-                {chunksFor(source) !== null
-                  ? <Badge tone="muted">{chunksFor(source)!.toLocaleString()} chunks indexed</Badge>
-                  : <Badge tone="radiant">Not indexed</Badge>}
+                {indexStatus === null
+                  ? <Badge tone="muted"><LoaderCircle className="h-3 w-3 animate-spin text-violet-300" /> Checking index…</Badge>
+                  : chunksFor(source) !== null
+                    ? <Badge tone="muted">{chunksFor(source)!.toLocaleString()} chunks indexed</Badge>
+                    : <Badge tone="radiant">Not indexed</Badge>}
               </div>
               <p className="text-xs text-parchment/60">{source.note}</p>
               <div className="mt-2 flex gap-3 text-xs">
